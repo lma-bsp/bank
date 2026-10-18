@@ -7,15 +7,22 @@ class Settings(BaseSettings):
     currency: str = "BCR"
     public_url: str = "https://bank.installe.us"
 
-    # Login. Discord OAuth is used when client id/secret are set. dev_login lets anyone sign
-    # in by name and must only be on behind another gate (nginx basic auth).
+    # Login, same as the Exchange: Discord OAuth (the Exchange's app), then a 6-digit code DM'd
+    # by the Exchange's bot. dev_login lets anyone sign in by name and must only be on behind
+    # another gate (nginx basic auth).
     discord_client_id: str = ""
     discord_client_secret: str = ""
+    discord_bot_token: str = ""  # sends 2FA codes over Discord's REST API (no gateway)
+    discord_api_base: str = "https://discord.com/api/v10"
+    discord_guild_id: str = ""  # with blacklist_role_id: that role cannot sign in
+    discord_blacklist_role_id: str = ""
+    discord_member_cache_seconds: int = 300
     dev_login: bool = False
     session_ttl_hours: int = 24 * 7
     admin_discord_ids: str = ""  # comma separated; these accounts get role=admin on login
+    auth_rate_per_minute: int = 20  # per client IP on the login endpoints
 
-    # Step-up: transfers/withdrawals at or above this need a TOTP confirmation.
+    # Step-up: transfers/withdrawals at or above this need a code DM'd on Discord.
     step_up_threshold: str = "500"
     # DC Treasury (the in-game economy API). The bank uses its OWN firm and key, never the
     # Exchange's. The rail turns on when token and account id are both set.

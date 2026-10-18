@@ -2,17 +2,16 @@ import re
 import secrets
 from urllib.parse import urlencode
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app import auth
-from app.auth import Customer, current_customer, get_conn
+from app import auth, db, ratelimit
+from app.auth import Customer, client_ip, current_customer, get_conn
 from app.config import settings
-from app.security import new_totp_secret, totp_uri, totp_verify
+from app.services import discord, twofa
 from app.services.audit import audit
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -79,8 +78,12 @@ def _me(c: Customer) -> dict:
         "handle": c.handle,
         "display_name": c.display_name,
         "role": c.role,
-        "totp_enabled": c.totp_enabled,
+        "discord": c.discord_id is not None,
     }
+
+
+def _limit(request: Request) -> None:
+    ratelimit.hit(f"auth:{client_ip(request)}", limit=settings.auth_rate_per_minute)
 
 
 @router.get("/config")
@@ -95,6 +98,13 @@ async def config() -> dict:
 
 @router.get("/me")
 async def me(customer: Customer = Depends(current_customer)) -> dict:
+    # Same as the Exchange: someone who gets the blacklist role is signed out everywhere.
+    if customer.discord_id and await discord.is_blacklisted(customer.discord_id) is True:
+        async with db.engine.begin() as c2:  # own connection: survives the 403 rollback
+            await c2.execute(
+                text("DELETE FROM sessions WHERE customer_id = :c"), {"c": customer.customer_id}
+            )
+        raise HTTPException(403, "blacklisted")
     return _me(customer)
 
 
@@ -109,7 +119,8 @@ async def dev_login(
     if not settings.dev_login:
         raise HTTPException(404, "not found")
     cid, _ = await upsert_customer(conn, name=body.name.strip(), discord_id=None)
-    auth.set_cookie(response, await auth.create_session(conn, cid, request))
+    # The prototype login has no second factor: it is only ever on behind nginx basic auth.
+    auth.set_cookie(response, await auth.create_session(conn, cid, request, twofa_verified=True))
     return {"ok": True}
 
 
@@ -128,65 +139,87 @@ async def logout(
     return {"ok": True}
 
 
-# --- Discord OAuth -------------------------------------------------------------------------
+# --- Discord OAuth + 2FA (the Exchange's flow) ---------------------------------------------
+#
+# 1. /discord/login       -> Discord consent (scope identify, single-use 5 minute state)
+# 2. /discord/callback    -> identity, blacklist gate, customer, code DM'd by the bot.
+#                            Redirects to /app#2fa=<challenge_id>. No session yet.
+# 3. POST /2fa/verify     -> code checked, session cookie issued
+#    POST /2fa/resend     -> new code (3 per 10 minutes)
+# Failures redirect to /app#login_error=<code>.
 
-DISCORD_API = "https://discord.com/api"
+STATE_COOKIE = "bank_oauth_state"
 
 
 @router.get("/discord/login")
-async def discord_login() -> RedirectResponse:
+async def discord_login(request: Request, conn: AsyncConnection = Depends(get_conn)):
     if not settings.discord_client_id:
         raise HTTPException(404, "discord login not configured")
-    state = secrets.token_urlsafe(16)
+    _limit(request)
+    state = secrets.token_urlsafe(32)
+    await conn.execute(text("INSERT INTO oauth_states (state) VALUES (:s)"), {"s": state})
     qs = urlencode(
         {
             "client_id": settings.discord_client_id,
-            "redirect_uri": f"{settings.public_url}/auth/discord/callback",
+            "redirect_uri": discord.redirect_uri(),
             "response_type": "code",
             "scope": "identify",
             "state": state,
         }
     )
-    resp = RedirectResponse(f"{DISCORD_API}/oauth2/authorize?{qs}")
+    resp = RedirectResponse(f"https://discord.com/api/oauth2/authorize?{qs}")
+    # Also bound to this browser, so a state minted by someone else cannot be completed here.
     resp.set_cookie(
-        "bank_oauth_state",
+        STATE_COOKIE,
         state,
-        max_age=600,
+        max_age=300,
         httponly=True,
-        secure=True,
+        secure=settings.public_url.startswith("https"),
         samesite="lax",
         path="/auth/discord",
     )
     return resp
 
 
+def _back(fragment: dict) -> RedirectResponse:
+    resp = RedirectResponse(f"/app#{urlencode(fragment)}", status_code=303)
+    resp.delete_cookie(STATE_COOKIE, path="/auth/discord")
+    return resp
+
+
 @router.get("/discord/callback")
 async def discord_callback(
-    request: Request, code: str, state: str, conn: AsyncConnection = Depends(get_conn)
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    conn: AsyncConnection = Depends(get_conn),
 ) -> RedirectResponse:
-    expected = request.cookies.get("bank_oauth_state")
-    if not expected or not secrets.compare_digest(expected, state):
-        raise HTTPException(400, "bad oauth state")
-    async with httpx.AsyncClient(timeout=10) as http:
-        tok = await http.post(
-            f"{DISCORD_API}/oauth2/token",
-            data={
-                "client_id": settings.discord_client_id,
-                "client_secret": settings.discord_client_secret,
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": f"{settings.public_url}/auth/discord/callback",
-            },
+    _limit(request)
+    if error or not code or not state:
+        return _back({"login_error": "discord_denied"})
+    bound = request.cookies.get(STATE_COOKIE)
+    fresh = (
+        await conn.execute(
+            text("DELETE FROM oauth_states WHERE state = :s RETURNING expires_ts > now()"),
+            {"s": state},
         )
-        if tok.status_code != 200:
-            raise HTTPException(400, "discord token exchange failed")
-        user = await http.get(
-            f"{DISCORD_API}/users/@me",
-            headers={"authorization": f"Bearer {tok.json()['access_token']}"},
+    ).scalar()
+    if not fresh or not bound or not secrets.compare_digest(bound, state):
+        return _back({"login_error": "bad_state"})
+    u = await discord.exchange_identity(code)
+    if u is None:
+        return _back({"login_error": "discord_failed"})
+
+    blacklisted = await discord.is_blacklisted(u["id"], fresh=True)
+    if blacklisted is None:
+        return _back({"login_error": "twofa_bot_unavailable"})
+    if blacklisted:
+        await audit(
+            conn, actor_kind="system", actor_id=None, action="login.blacklisted", target=u["id"]
         )
-        if user.status_code != 200:
-            raise HTTPException(400, "discord identity lookup failed")
-    u = user.json()
+        return _back({"login_error": "blacklisted"})
+
     admins = {x.strip() for x in settings.admin_discord_ids.split(",") if x.strip()}
     cid, _ = await upsert_customer(
         conn,
@@ -198,52 +231,59 @@ async def discord_callback(
         await conn.execute(
             text("UPDATE customers SET role='admin' WHERE customer_id=:c"), {"c": cid}
         )
-    resp = RedirectResponse("/", status_code=303)
-    auth.set_cookie(resp, await auth.create_session(conn, cid, request))
-    resp.delete_cookie("bank_oauth_state", path="/auth/discord")
-    return resp
+    status = (
+        await conn.execute(text("SELECT status FROM customers WHERE customer_id=:c"), {"c": cid})
+    ).scalar_one()
+    if status != "active":
+        return _back({"login_error": "account_" + status})
 
-
-# --- TOTP enrolment ------------------------------------------------------------------------
-
-
-@router.post("/totp/enroll")
-async def totp_enroll(
-    customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
-) -> dict:
-    if customer.totp_enabled:
-        raise HTTPException(409, "2fa already enabled")
-    secret = new_totp_secret()
-    await conn.execute(
-        text("UPDATE customers SET totp_secret = :s WHERE customer_id = :c"),
-        {"s": secret, "c": customer.customer_id},
+    challenge_id, delivery = await twofa.issue(
+        conn, customer_id=cid, discord_id=u["id"], purpose=twofa.LOGIN, request=request
     )
-    return {"secret": secret, "uri": totp_uri(secret, customer.handle)}
+    if challenge_id is None:
+        return _back({"login_error": twofa.delivery_error(delivery).detail})
+    return _back({"2fa": challenge_id, "expires_in": twofa.CODE_TTL_SECONDS})
 
 
-class Code(BaseModel):
+class Verify(BaseModel):
+    challenge_id: str = Field(min_length=10, max_length=100)
     code: str = Field(min_length=6, max_length=6)
 
 
-@router.post("/totp/confirm")
-async def totp_confirm(
-    body: Code,
-    customer: Customer = Depends(current_customer),
-    conn: AsyncConnection = Depends(get_conn),
+@router.post("/2fa/verify")
+async def twofa_verify(
+    body: Verify, request: Request, response: Response, conn: AsyncConnection = Depends(get_conn)
 ) -> dict:
-    secret = (
+    _limit(request)
+    v = await twofa.verify(conn, body.challenge_id, body.code, purposes=(twofa.LOGIN,))
+    status = (
         await conn.execute(
-            text("SELECT totp_secret FROM customers WHERE customer_id = :c"),
-            {"c": customer.customer_id},
+            text("SELECT status FROM customers WHERE customer_id=:c"), {"c": v.customer_id}
         )
     ).scalar_one()
-    if not secret or not totp_verify(secret, body.code):
-        raise HTTPException(400, "wrong code")
-    await conn.execute(
-        text("UPDATE customers SET totp_enabled = TRUE WHERE customer_id = :c"),
-        {"c": customer.customer_id},
+    if status != "active":
+        raise HTTPException(403, f"account {status}")
+    auth.set_cookie(
+        response, await auth.create_session(conn, v.customer_id, request, twofa_verified=True)
     )
     await audit(
-        conn, actor_kind="customer", actor_id=str(customer.customer_id), action="totp.enabled"
+        conn,
+        actor_kind="customer",
+        actor_id=str(v.customer_id),
+        action="login",
+        detail={"ip": client_ip(request)},
     )
     return {"ok": True}
+
+
+class Resend(BaseModel):
+    challenge_id: str = Field(min_length=10, max_length=100)
+
+
+@router.post("/2fa/resend")
+async def twofa_resend(
+    body: Resend, request: Request, conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    _limit(request)
+    new_id = await twofa.resend(conn, body.challenge_id, purposes=(twofa.LOGIN,), request=request)
+    return {"twofa_required": True, "challenge_id": new_id, "expires_in": twofa.CODE_TTL_SECONDS}

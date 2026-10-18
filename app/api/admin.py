@@ -77,7 +77,7 @@ async def customers(
     rows = (
         await conn.execute(
             text(
-                "SELECT customer_id, handle, display_name, role, status, totp_enabled, created_ts "
+                "SELECT customer_id, handle, display_name, role, status, discord_id, created_ts "
                 "FROM customers WHERE handle ILIKE :q OR display_name ILIKE :q ORDER BY created_ts DESC LIMIT 100"
             ),
             {"q": f"%{q}%"},
@@ -90,7 +90,7 @@ async def customers(
             "display_name": r[2],
             "role": r[3],
             "status": r[4],
-            "totp": r[5],
+            "discord_id": r[5],
             "created": r[6].isoformat(),
         }
         for r in rows

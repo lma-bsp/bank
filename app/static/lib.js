@@ -28,10 +28,36 @@ export async function api(path, { method, body, headers } = {}) {
   }
   return data;
 }
+// Same wording as the Exchange's 2FA page.
+export function twofaError(detail) {
+  return {
+    bad_code: 'Incorrect code. Please try again.',
+    expired: 'This code has expired. Request a new one.',
+    too_many_attempts: 'Too many incorrect attempts. Request a new code.',
+    already_used: 'This code was already used. Request a new one.',
+    unknown: 'This login session is no longer valid. Please start over.',
+    resend_rate_limit: 'Too many resend requests. Wait a few minutes and try again.',
+    twofa_dm_blocked: 'Could not deliver the code. Make sure the TSE bot can DM you.',
+    twofa_bot_unavailable: 'The code could not be sent right now. Please try again in a few minutes.',
+  }[detail] || detail || 'Verification failed.';
+}
+// Large payments: a code is DM'd on Discord. Empty input asks for a new code.
 async function stepUp(challenge_id) {
-  const code = prompt('This needs your 2FA code (6 digits):');
-  if (!code) throw new Error('cancelled');
-  return api('/api/step-up/confirm', { body: { challenge_id, code: code.trim() } });
+  let note = '';
+  for (;;) {
+    const code = prompt(`${note}We sent a confirmation code to your Discord DMs. Enter the 6 digits (leave empty to get a new code):`);
+    if (code === null) throw new Error('cancelled');
+    if (!code.trim()) {
+      try { challenge_id = (await api('/api/step-up/resend', { body: { challenge_id } })).challenge_id; note = 'New code sent. '; }
+      catch (e) { note = twofaError(e.message) + ' '; }
+      continue;
+    }
+    try { return await api('/api/step-up/confirm', { body: { challenge_id, code: code.replace(/\D/g, '') } }); }
+    catch (e) {
+      if (e.message !== 'bad_code') throw new Error(twofaError(e.message));
+      note = twofaError(e.message) + ' ';
+    }
+  }
 }
 let msgEl;
 export function setMsgEl(el) { msgEl = el; }

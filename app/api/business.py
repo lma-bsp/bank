@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.auth import Customer, current_customer, get_conn
+from app.config import settings
 from app.services import accounts as accts
 from app.services import business as biz
 
@@ -310,7 +311,11 @@ async def pay_invoice(
     ).scalar()
     if amt is not None and accts.needs_step_up(amt):
         cid = await accts.start_step_up(
-            conn, customer, "invoice", {"token": token, "from": str(body.from_account)}
+            conn,
+            customer,
+            "invoice",
+            {"token": token, "from": str(body.from_account)},
+            f"paying an invoice of {amt} {settings.currency}",
         )
         return JSONResponse(
             {"status": "step_up_required", "challenge_id": str(cid)}, status_code=202

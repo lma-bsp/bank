@@ -12,7 +12,8 @@ from sqlalchemy import text
 from app.config import settings
 from app.services import dc_treasury as dc
 from app.services import rails
-from tests.test_core_flow import enroll_2fa
+from tests.fakes import dm_code
+from tests.test_core_flow import link_discord
 
 
 class FakeDc:
@@ -191,7 +192,7 @@ async def test_multi_page_walk_and_overlap_dedupe(new_client, fake, monkeypatch)
 async def test_link_requires_2fa_and_matches_exact_amount_only(new_client, fake):
     c = await new_client("linker")
     assert (await c.post("/api/minecraft/link")).status_code == 403
-    await enroll_2fa(c)
+    await link_discord(c)
     ch = (await c.post("/api/minecraft/link")).json()
     assert Decimal(ch["amount"]) >= 1 and ch["pay_to"] == "TestFirm"
     assert (await c.post("/api/minecraft/link")).json()["amount"] == ch[
@@ -215,7 +216,7 @@ async def test_link_requires_2fa_and_matches_exact_amount_only(new_client, fake)
 async def test_minecraft_account_cannot_be_linked_to_two_customers(new_client, fake):
     a, b = await new_client("a"), await new_client("b")
     for c in (a, b):
-        await enroll_2fa(c)
+        await link_discord(c)
     await poll()
     mc = uuid32()
     ca = (await a.post("/api/minecraft/link")).json()
@@ -229,23 +230,28 @@ async def test_minecraft_account_cannot_be_linked_to_two_customers(new_client, f
 
 
 async def test_unlink_needs_a_valid_code(new_client, fake):
-    from app.security import totp_now
-
     c = await new_client("unl")
-    await enroll_2fa(c)
+    await link_discord(c)
     await poll()
     fake.add((await c.post("/api/minecraft/link")).json()["amount"], uuid=uuid32())
     await poll()
-    assert (await c.post("/api/minecraft/unlink", json={"code": "000000"})).status_code == 400
-    assert (
-        await c.post("/api/minecraft/unlink", json={"code": totp_now(c.totp)})
-    ).status_code == 200
+    r = await c.post("/api/minecraft/unlink", json={})
+    assert r.status_code == 202 and r.json()["status"] == "step_up_required"
+    cid = r.json()["challenge_id"]
+    wrong = "000000" if dm_code(c.discord_id) != "000000" else "111111"
+    r = await c.post("/api/step-up/confirm", json={"challenge_id": cid, "code": wrong})
+    assert r.status_code == 401
+    assert (await c.get("/api/minecraft/link")).json()["linked"] is True
+    r = await c.post(
+        "/api/step-up/confirm", json={"challenge_id": cid, "code": dm_code(c.discord_id)}
+    )
+    assert r.status_code == 200
     assert (await c.get("/api/minecraft/link")).json()["linked"] is False
 
 
 async def linked_client(new_client, fake, fund, amount=200):
     c = await new_client("w")
-    await enroll_2fa(c)
+    await link_discord(c)
     await poll()
     mc = uuid32()
     fake.add((await c.post("/api/minecraft/link")).json()["amount"], uuid=mc)
@@ -395,7 +401,7 @@ async def test_over_cap_deposit_is_parked_not_credited_or_linked(
 ):
     monkeypatch.setattr(settings, "dc_autocredit_max", "100")
     c = await new_client("cap")
-    await enroll_2fa(c)
+    await link_discord(c)
     await poll()
     mc = uuid32()
     ch = (await c.post("/api/minecraft/link")).json()

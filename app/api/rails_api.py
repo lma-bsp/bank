@@ -12,11 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app import ratelimit
 from app.auth import Customer, current_customer, get_conn
+from app.config import settings
 from app.security import verify_signature
 from app.services import accounts as accts
 from app.services import dc_treasury as dc
 from app.services import rails
-from app.services.audit import audit
 
 router = APIRouter(tags=["rails"])
 
@@ -61,7 +61,18 @@ async def withdraw(
         "withdrawal_id": str(uuid4()),
     }
     if accts.needs_step_up(body.amount):
-        cid = await accts.start_step_up(conn, customer, "withdrawal", payload)
+        to = (
+            "your linked Minecraft account"
+            if getattr(rail, "uses_linked_minecraft", False)
+            else destination
+        )
+        cid = await accts.start_step_up(
+            conn,
+            customer,
+            "withdrawal",
+            payload,
+            f"a withdrawal of {body.amount} {settings.currency} via {body.rail} to {to}",
+        )
         return JSONResponse(
             {"status": "step_up_required", "challenge_id": str(cid)}, status_code=202
         )
@@ -262,28 +273,19 @@ async def link_start(
     return await dc.start_link(conn, customer)
 
 
-class CodeIn(BaseModel):
-    code: str = Field(min_length=6, max_length=6)
-
-
 @router.post("/api/minecraft/unlink")
 async def link_remove(
-    body: CodeIn,
     customer: Customer = Depends(current_customer),
     conn: AsyncConnection = Depends(get_conn),
-) -> dict:
-    from app.security import totp_verify
-
-    if (
-        not customer.totp_enabled
-        or not customer.totp_secret
-        or not totp_verify(customer.totp_secret, body.code)
-    ):
-        raise HTTPException(400, "wrong code")
-    await conn.execute(
-        text("DELETE FROM minecraft_links WHERE customer_id=:c"), {"c": customer.customer_id}
+):
+    """Always confirmed with a code DM'd on Discord; the unlink runs at /api/step-up/confirm."""
+    if not (
+        await conn.execute(
+            text("SELECT 1 FROM minecraft_links WHERE customer_id=:c"), {"c": customer.customer_id}
+        )
+    ).first():
+        raise HTTPException(409, "no Minecraft account linked")
+    cid = await accts.start_step_up(
+        conn, customer, "minecraft_unlink", {}, "unlinking your Minecraft account from the bank"
     )
-    await audit(
-        conn, actor_kind="customer", actor_id=str(customer.customer_id), action="minecraft.unlinked"
-    )
-    return {"ok": True}
+    return JSONResponse({"status": "step_up_required", "challenge_id": cid}, status_code=202)

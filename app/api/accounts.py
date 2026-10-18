@@ -1,7 +1,7 @@
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -131,6 +131,7 @@ async def create_transfer(
                 "memo": body.memo,
                 "idem": idem,
             },
+            f"a payment of {body.amount} {settings.currency} to {body.to}",
         )
         return JSONResponse(
             {"status": "step_up_required", "challenge_id": str(cid)}, status_code=202
@@ -148,8 +149,31 @@ async def create_transfer(
 
 
 class Confirm(BaseModel):
-    challenge_id: UUID
+    challenge_id: str = Field(min_length=10, max_length=100)
     code: str = Field(min_length=6, max_length=6)
+
+
+class ResendIn(BaseModel):
+    challenge_id: str = Field(min_length=10, max_length=100)
+
+
+@router.post("/step-up/resend")
+async def resend(
+    body: ResendIn,
+    request: Request,
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    from app.services import twofa
+
+    new_id = await twofa.resend(
+        conn,
+        body.challenge_id,
+        purposes=twofa.STEP_UP,
+        request=request,
+        customer_id=customer.customer_id,
+    )
+    return {"status": "step_up_required", "challenge_id": new_id}
 
 
 @router.post("/step-up/confirm")
@@ -174,6 +198,15 @@ async def confirm(
         from app.services import rails
 
         return await rails.execute_withdrawal(conn, customer.customer_id, p)
+    if purpose == "invoice":
+        from app.services import business
+
+        return await business.pay_invoice(conn, customer, p["token"], UUID(p["from"]), "")
+    if purpose == "minecraft_unlink":
+        from app.services import dc_treasury
+
+        await dc_treasury.unlink(conn, customer)
+        return {"ok": True}
     raise HTTPException(400, "unknown challenge purpose")
 
 
@@ -256,8 +289,8 @@ async def create_schedule(
 
     await svc.require(conn, customer.customer_id, body.from_account, "pay")
     to = await svc.resolve_destination(conn, body.to)
-    if svc.needs_step_up(body.amount) and not customer.totp_enabled:
-        raise HTTPException(403, f"enable 2FA to schedule {settings.step_up_threshold} or more")
+    if svc.needs_step_up(body.amount):
+        svc.require_discord(customer, f"schedule {settings.step_up_threshold} or more")
     try:
         first = datetime.fromisoformat(body.first_run.replace("Z", "+00:00"))
     except ValueError as e:

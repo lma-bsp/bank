@@ -11,12 +11,25 @@ os.environ.setdefault("BANK_ENVIRONMENT", "test")
 os.environ.setdefault("BANK_DEV_LOGIN", "true")
 os.environ.setdefault("BANK_ALLOW_PRIVATE_WEBHOOKS", "true")
 os.environ.setdefault("BANK_PUBLIC_URL", "http://test")
+os.environ.setdefault("BANK_AUTH_RATE_PER_MINUTE", "100000")
 
 import httpx  # noqa: E402
+import pytest  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 from app import db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services import discord  # noqa: E402
+from tests.fakes import DMS  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def fake_discord_dm(monkeypatch):
+    async def send_dm(discord_id: str, content: str) -> str:
+        DMS.append((discord_id, content))
+        return discord.DELIVERED
+
+    monkeypatch.setattr(discord, "send_dm", send_dm)
 
 
 @pytest_asyncio.fixture(scope="session")

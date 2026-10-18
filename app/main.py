@@ -46,6 +46,11 @@ async def healthz() -> dict:
 
 
 @app.get("/")
+async def landing() -> FileResponse:
+    return FileResponse(STATIC / "landing.dc.html", headers={"cache-control": "no-cache"})
+
+
+@app.get("/app")
 async def index() -> FileResponse:
     return FileResponse(STATIC / "index.html", headers={"cache-control": "no-cache"})
 

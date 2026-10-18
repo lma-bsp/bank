@@ -326,10 +326,21 @@ def register_if_configured() -> bool:
 # --- Minecraft identity link ---------------------------------------------------------------
 
 
+async def unlink(conn: AsyncConnection, customer) -> None:
+    """Runs only after a step-up code (purpose minecraft_unlink) was confirmed."""
+    await conn.execute(
+        text("DELETE FROM minecraft_links WHERE customer_id=:c"), {"c": customer.customer_id}
+    )
+    await audit(
+        conn, actor_kind="customer", actor_id=str(customer.customer_id), action="minecraft.unlinked"
+    )
+
+
 async def start_link(conn: AsyncConnection, customer) -> dict:
     """Issue a payment challenge: pay this exact amount in-game to prove the Minecraft account."""
-    if not customer.totp_enabled:
-        raise HTTPException(403, "enable 2FA before linking a Minecraft account")
+    from app.services.accounts import require_discord
+
+    require_discord(customer, "link a Minecraft account")
     if (
         await conn.execute(
             text("SELECT 1 FROM minecraft_links WHERE customer_id=:c"), {"c": customer.customer_id}

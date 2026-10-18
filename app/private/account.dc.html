@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bank — Account</title>
+<script src="/static/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet"><style>body{margin:0;background:#F4F5F6;color:#191C1F;font-family:Nunito,system-ui,sans-serif}a{color:#191C1F}a:hover{color:#0B7A55}@keyframes spk{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.35) rotate(45deg)}}@keyframes march{to{background-position:28px 0}}@keyframes cvIdx{0%{transform:translateX(0)}40%,100%{transform:translateX(var(--p))}}@keyframes cvTread{0%{background-position:0 0}40%,100%{background-position:var(--p) 0}}@keyframes cvPress{0%,45%{transform:translateY(0)}55%,65%{transform:translateY(18px)}75%,100%{transform:translateY(0)}}@keyframes cvLid{0%,57%{opacity:0}58%,100%{opacity:1}}@keyframes cvDrop{0%,42%{transform:translateY(0);opacity:0}43%{opacity:1}58%{transform:translateY(40px);opacity:1}59%,100%{transform:translateY(40px);opacity:0}}@keyframes cvBlink{0%,49%{opacity:1}50%,100%{opacity:.25}}@keyframes cvSpin{to{transform:rotate(360deg)}}@keyframes cvScan{0%,100%{transform:translateX(-14px);opacity:.25}50%{transform:translateX(14px);opacity:.8}}@keyframes cvShake{0%,100%{transform:rotate(0)}25%{transform:rotate(-6deg) translateX(-2px)}75%{transform:rotate(6deg) translateX(2px)}}@keyframes cvSiren{0%,49%{background:#E5484D}50%,100%{background:#5a1416}}@keyframes cvPop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}@keyframes cvFall{0%,44%{opacity:0;transform:none}45%{opacity:1;transform:none}53%{transform:translate(16px,-22px) rotate(18deg)}100%{opacity:1;transform:translate(130px,240px) rotate(230deg)}}@keyframes cvGone{0%,44%{opacity:1}45%,100%{opacity:0}}@keyframes cvFlash{0%,44%{opacity:0}45%,49%{opacity:1}50%,54%{opacity:0}55%,90%{opacity:1}100%{opacity:0}}@keyframes cvKick{0%,40%{transform:translateX(-30px)}45%{transform:translateX(6px)}60%,100%{transform:translateX(-30px)}}@keyframes thMove{0%{transform:translateX(var(--d))}38%,56%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes thTurn{0%,38%{transform:rotateX(-10deg) rotateY(-65deg)}42%,52%{transform:rotateX(-10deg) rotateY(-180deg)}56%,100%{transform:rotateX(-10deg) rotateY(-295deg)}}@keyframes thArm{0%,42%{transform:rotateX(0)}46%,100%{transform:rotateX(80deg)}}@keyframes thLegA{from{transform:rotateX(32deg)}to{transform:rotateX(-32deg)}}@keyframes thLegB{from{transform:rotateX(-32deg)}to{transform:rotateX(32deg)}}@keyframes thBox{0%,47%{opacity:0}48%,100%{opacity:1}}@keyframes thSay{0%,47%{opacity:0;transform:translateY(4px)}49%,64%{opacity:1;transform:none}66%,100%{opacity:0}}@keyframes rowIn{from{background:#C9F2DA}to{background:transparent}}</style></helmet>
+<div style="min-height:100vh;background-color:#F4F5F6;background-image:linear-gradient(rgba(25,28,31,0.05) 1px,transparent 1px),linear-gradient(90deg,rgba(25,28,31,0.05) 1px,transparent 1px);background-size:32px 32px;overflow-x:hidden;display:flex;flex-direction:column">
+
+<header style="border-bottom:2px solid #191C1F;background:#FFFFFF">
+<div style="max-width:1240px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+<span style="font:16px/1.6 'Press Start 2P',monospace">BANK</span>
+<span style="font:20px/1 VT323,monospace;color:#6B7075;flex:1;min-width:160px">··· welcome back, @steve_mc ···</span>
+<span style="font:700 12px/1 Nunito,sans-serif;padding:5px 10px;border:2px solid #191C1F;background:#3DDC84">2FA ON</span>
+<button style="font:8px/1.6 'Press Start 2P',monospace;padding:8px 14px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(3px,3px);box-shadow:none">SIGN OUT</button>
+</div>
+<nav style="max-width:1240px;margin:0 auto;padding:0 24px 12px;display:flex;gap:8px;flex-wrap:wrap">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="7"><button onClick="{{ t.go }}" style="font:8px/1.6 'Press Start 2P',monospace;padding:8px 12px;border:2px solid #191C1F;background:{{ t.bg }};box-shadow:{{ t.shadow }};transform:{{ t.tf }};cursor:pointer;color:#191C1F">{{ t.label }}</button></sc-for>
+</nav>
+</header>
+
+<main style="flex:1;width:100%;max-width:1240px;margin:0 auto;padding:28px 24px 40px;box-sizing:border-box;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:24px;align-items:start;position:relative">
+
+<div style="display:flex;flex-direction:column;gap:24px;min-width:0">
+<div style="border:2px solid #191C1F;box-shadow:4px 4px 0 #191C1F;background:#FFFFFF">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#DFF7E9;border-bottom:2px solid #191C1F;display:flex;align-items:center;gap:8px;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">MY ACCOUNTS</span><span style="font:20px/1 VT323,monospace">total {{ total }}</span></div>
+<div style="padding:12px;display:flex;flex-direction:column;gap:8px">
+<sc-for list="{{ accounts }}" as="a" hint-placeholder-count="4">
+<button onClick="{{ a.pick }}" style="all:unset;box-sizing:border-box;display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 10px;border:2px solid #191C1F;background:{{ a.bg }};box-shadow:{{ a.shadow }};cursor:pointer">
+<span style="width:8px;align-self:stretch;min-height:30px;background:{{ a.chip }};border:1px solid #191C1F"></span>
+<span style="display:flex;flex-direction:column;gap:3px;min-width:0"><span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;font:800 14px/1.2 Nunito,sans-serif">{{ a.label }}<sc-if value="{{ a.tag }}" hint-placeholder-val="{{ false }}"><span style="font:600 10px/1 Nunito,sans-serif;text-transform:uppercase;border:2px dashed #191C1F;padding:2px 6px;background:#C9F2DA">{{ a.tag }}</span></sc-if></span><span style="font:600 11px/1.2 Nunito,sans-serif;color:#6B7075;text-transform:uppercase">{{ a.meta }}</span></span>
+<span style="font:26px/1 VT323,monospace">{{ a.bal }}</span>
+</button>
+</sc-for>
+<div style="display:flex;gap:10px;flex-wrap:wrap;padding-top:4px">
+<button style="font:8px/1.6 'Press Start 2P',monospace;padding:8px 12px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(3px,3px);box-shadow:none">+ SAVINGS</button>
+<button style="font:8px/1.6 'Press Start 2P',monospace;padding:8px 12px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(3px,3px);box-shadow:none">+ CHECKING</button>
+</div>
+</div>
+</div>
+
+<div style="border:2px solid #191C1F;box-shadow:4px 4px 0 #191C1F;background:#FFFFFF">
+
+<div style="border:2px solid #191C1F;box-shadow:4px 4px 0 #191C1F;background:#FFFFFF">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#DFF7E9;border-bottom:2px solid #191C1F;display:flex;align-items:center;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">SCHEDULED</span></div>
+<div style="padding:12px;display:flex;flex-direction:column;gap:8px">
+<sc-for list="{{ schedules }}" as="s" hint-placeholder-count="2">
+<div style="border:2px dashed #191C1F;padding:8px;display:flex;flex-direction:column;gap:4px"><div style="display:flex;justify-content:space-between;gap:8px;font:800 13px/1.2 Nunito,sans-serif"><span>{{ s.to }}</span><span style="font:20px/1 VT323,monospace">{{ s.amt }}</span></div><div style="font:600 11px/1.2 Nunito,sans-serif;color:#6B7075;text-transform:uppercase">{{ s.when }}</div></div>
+</sc-for>
+</div>
+</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:24px;min-width:0;grid-column:span 1">
+<div style="border:2px solid #191C1F;box-shadow:4px 4px 0 #191C1F;background:#FFFFFF">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#C9F2DA;border-bottom:2px solid #191C1F;display:flex;align-items:center;gap:8px;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">SEND FROM {{ selShort }}</span><span style="width:12px;height:12px;background:#3DDC84;border:1px solid #191C1F"></span><span style="width:12px;height:12px;background:#E5484D;border:1px solid #191C1F"></span></div>
+<div style="padding:14px;display:flex;flex-direction:column;gap:12px">
+<div style="font:600 11px/1 Nunito,sans-serif;text-transform:uppercase;color:#6B7075">{{ selAvail }}</div>
+<div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,0.8fr) minmax(0,1fr);gap:10px">
+<label style="display:flex;flex-direction:column;gap:6px;font:600 11px/1 Nunito,sans-serif;text-transform:uppercase;min-width:0">To<input value="{{ to }}" onChange="{{ setTo }}" placeholder="@user" style="font:700 13px Nunito,sans-serif;padding:8px 10px;border:2px solid #191C1F;box-shadow:2px 2px 0 #191C1F;background:#fff;color:#191C1F;outline:none;min-width:0" style-focus="box-shadow:2px 2px 0 #3DDC84"></label>
+<label style="display:flex;flex-direction:column;gap:6px;font:600 11px/1 Nunito,sans-serif;text-transform:uppercase;min-width:0">Amount<input value="{{ amt }}" onChange="{{ setAmt }}" inputmode="decimal" style="font:22px/1 VT323,monospace;padding:5px 10px;border:2px solid #191C1F;box-shadow:2px 2px 0 #191C1F;background:#fff;color:#191C1F;outline:none;min-width:0" style-focus="box-shadow:2px 2px 0 #3DDC84"></label>
+<label style="display:flex;flex-direction:column;gap:6px;font:600 11px/1 Nunito,sans-serif;text-transform:uppercase;min-width:0">Memo<input value="{{ memo }}" onChange="{{ setMemo }}" placeholder="optional" style="font:700 13px Nunito,sans-serif;padding:8px 10px;border:2px solid #191C1F;box-shadow:2px 2px 0 #191C1F;background:#fff;color:#191C1F;outline:none;min-width:0" style-focus="box-shadow:2px 2px 0 #3DDC84"></label>
+</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span style="font:600 11px/1 Nunito,sans-serif;text-transform:uppercase;color:#6B7075">Payees</span>
+<sc-for list="{{ payees }}" as="p" hint-placeholder-count="3"><button onClick="{{ p.use }}" style="font:700 12px/1 Nunito,sans-serif;border:2px dashed #191C1F;padding:5px 8px;background:#fff;cursor:pointer;color:#191C1F" style-hover="background:#DFF7E9">{{ p.name }}</button></sc-for></div>
+<div style="display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;border-top:2px dashed #191C1F;padding-top:12px">
+<span style="flex:1;font:20px/1.1 VT323,monospace;color:{{ msgColor }}">{{ msg }}</span>
+<button onClick="{{ send }}" style="font:8px/1.6 'Press Start 2P',monospace;padding:9px 16px;border:2px solid #191C1F;background:#3DDC84;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-hover="filter:brightness(1.08)" style-active="transform:translate(3px,3px);box-shadow:none">SEND &gt;&gt;</button>
+</div>
+</div>
+</div>
+
+<div style="border:2px solid #191C1F;box-shadow:4px 4px 0 #191C1F;background:#FFFFFF">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#DFF7E9;border-bottom:2px solid #191C1F;display:flex;align-items:center;gap:10px;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">HISTORY — {{ selShort }}</span><a href="#" style="font:600 11px/1 Nunito,sans-serif;text-transform:uppercase">Statements</a></div>
+<div style="padding:4px 14px 12px">
+<sc-for list="{{ history }}" as="r" hint-placeholder-count="6">
+<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:8px 0;border-bottom:1px dashed #191C1F;align-items:center;animation:{{ r.anim }}">
+<div style="display:flex;flex-direction:column;gap:3px;min-width:0"><span style="font:800 13px/1.25 Nunito,sans-serif">{{ r.other }} <span style="font-weight:600;color:#6B7075">· {{ r.memo }}</span></span><span style="font:600 11px/1.2 Nunito,sans-serif;color:#6B7075;text-transform:uppercase">{{ r.kind }} · {{ r.when }}</span></div>
+<span style="font:24px/1 VT323,monospace;color:{{ r.color }}">{{ r.amt }}</span>
+</div>
+</sc-for>
+<sc-if value="{{ noHistory }}" hint-placeholder-val="{{ false }}"><div style="padding:18px 0;font:20px/1.1 VT323,monospace;color:#6B7075">No transactions on this account yet.</div></sc-if>
+</div>
+</div>
+</div>
+{{ spark1 }}{{ spark2 }}
+</main>
+
+<div style="position:relative;height:150px;border-top:2px solid #191C1F;background:#FFFFFF">{{ belt }}</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = {
+    w: 1440, jam: null, packed: 4213, incidents: 0, rejects: 0, stolen: 0, thief: null, pendingThief: false, gaps: [], kick: null, pendingReject: false, sel: 0, to: '', amt: '', memo: '', msg: '', ok: true, fresh: null,
+    accounts: [
+      { label: 'Main checking', last: '4821', no: '1004 2210 4821', bal: 12480.50, held: 120, chip: '#3DDC84' },
+      { label: 'Savings', last: '7730', no: '1004 2210 7730 · 1.15% APM', bal: 2401.65, chip: '#C9F2DA' },
+      { label: 'Diamond Mart · Ops', last: '0192', no: '2001 0081 0192', bal: 360.00, tag: 'admin', chip: '#191C1F' },
+      { label: 'Old checking', last: '1150', no: '1004 2210 1150', bal: 0, tag: 'frozen', chip: '#E5484D' },
+    ],
+    hist: {
+      0: [
+        { when: 'Oct 18, 2:04 PM', kind: 'transfer', other: '@alex_builds', memo: 'redstone parts', amt: -250 },
+        { when: 'Oct 17, 9:12 AM', kind: 'card', other: 'Diamond Mart', memo: 'Netherite pickaxe', amt: -1200 },
+        { when: 'Oct 16, 6:30 PM', kind: 'deposit', other: 'DC Treasury', memo: 'in-game deposit', amt: 3000 },
+        { when: 'Oct 15, 11:00 AM', kind: 'payroll', other: 'Diamond Mart', memo: 'weekly shift', amt: 480 },
+        { when: 'Oct 14, 8:45 PM', kind: 'loan', other: 'Starter loan', memo: 'installment 3/12', amt: -91.40 },
+        { when: 'Oct 12, 1:20 PM', kind: 'invoice', other: 'Builders Co', memo: 'INV-0042', amt: -640 },
+      ],
+      1: [
+        { when: 'Oct 1, 12:00 AM', kind: 'interest', other: 'BANK', memo: 'monthly interest', amt: 4.11 },
+        { when: 'Sep 20, 3:10 PM', kind: 'transfer', other: 'Main checking', memo: 'save', amt: 500 },
+      ],
+      2: [{ when: 'Oct 17, 9:12 AM', kind: 'charge', other: '@steve_mc', memo: 'checkout k3x9', amt: 1200 }],
+      3: [],
+    },
+  };
+  fmt = (n) => Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  componentDidMount() {
+    let z = 100, drag = null;
+    this.scheduleJam();
+    this.onR = () => this.setState({ w: window.innerWidth }); this.onR(); window.addEventListener('resize', this.onR);
+    this.onDown = (ev) => {
+      const h = ev.target.closest('[data-handle]'); if (!h || ev.button > 0 || ev.target.closest('a,button,input')) return;
+      const w = h.parentElement; ev.preventDefault();
+      w.style.position = 'relative'; w.style.zIndex = ++z;
+      drag = { w, h, sx: ev.clientX, sy: ev.clientY, ox: +(w.dataset.dx || 0), oy: +(w.dataset.dy || 0) };
+      h.style.cursor = 'grabbing';
+    };
+    this.onMove = (ev) => {
+      if (!drag) return;
+      const dx = drag.ox + ev.clientX - drag.sx, dy = drag.oy + ev.clientY - drag.sy;
+      drag.w.dataset.dx = dx; drag.w.dataset.dy = dy; drag.w.style.translate = dx + 'px ' + dy + 'px';
+    };
+    this.onUp = () => { if (drag) drag.h.style.cursor = 'grab'; drag = null; };
+    document.addEventListener('pointerdown', this.onDown);
+    document.addEventListener('pointermove', this.onMove);
+    document.addEventListener('pointerup', this.onUp);
+  }
+  componentWillUnmount() {
+    document.removeEventListener('pointerdown', this.onDown);
+    document.removeEventListener('pointermove', this.onMove);
+    document.removeEventListener('pointerup', this.onUp);
+    window.removeEventListener('resize', this.onR);
+    clearTimeout(this.st); clearTimeout(this.jt);
+  }
+  send = () => {
+    const { sel, accounts, to, amt, memo } = this.state, a = accounts[sel], n = parseFloat(amt);
+    const fail = (msg) => this.setState({ msg, ok: false });
+    if (a.tag === 'frozen') return fail('This account is frozen.');
+    if (!/^@?\w{2,}/.test(to.trim())) return fail('Enter a recipient.');
+    if (!(n > 0)) return fail('Enter an amount.');
+    if (n > a.bal - (a.held || 0)) return fail('Not enough available.');
+    const other = to.trim().startsWith('@') ? to.trim() : '@' + to.trim();
+    const row = { id: Date.now(), when: 'Just now', kind: 'transfer', other, memo: memo || '—', amt: -n };
+    this.setState(s => ({
+      accounts: s.accounts.map((x, i) => i === sel ? { ...x, bal: x.bal - n } : x),
+      hist: { ...s.hist, [sel]: [row, ...s.hist[sel]] },
+      fresh: row.id, to: '', amt: '', memo: '', ok: true, msg: `Sent ${this.fmt(n)} to ${other}.`,
+    }));
+  };
+  conveyor(width, station) {
+    const e = React.createElement, ink = '#191C1F', grn = '#3DDC84', red = '#E5484D', P = 72, T = '2.4s';
+    const jam = this.state.jam, run = (an) => ({ animation: an, animationPlayState: 'var(--ps)' });
+    const n = Math.ceil(width / P) + 4, p = station, sl = -2 * P, BT = 50;
+    const slotX = (k) => sl + k * P;
+    this.station = p;
+    const { gaps, kick, thief } = this.state;
+    const tIdx = sl + (p + 7) * P + 60 < width ? p + 6 : p + 3; this.thiefIdx = tIdx;
+    const pressX = slotX(p + 1), dropX = slotX(p), scanX = slotX(p + 3), labX = slotX(p + 5);
+    const tape = (an) => e('div', { style: { position: 'absolute', left: -2, right: -2, top: -2, height: 8, background: grn, border: `2px solid ${ink}`, ...(an ? run(an) : {}) } });
+    const sticker = (an) => e('div', { key: 'st', style: { position: 'absolute', right: 4, top: 10, width: 12, height: 9, background: ink, ...(an ? run(an) : {}) } });
+    const flap = (side) => e('div', { key: side, style: { position: 'absolute', top: -7, [side]: -4, width: 22, height: 5, background: '#fff', border: `2px solid ${ink}`, transform: `rotate(${side === 'left' ? -28 : 28}deg)`, transformOrigin: side === 'left' ? 'right bottom' : 'left bottom' } });
+    const boxes = Array.from({ length: n }, (_, i) => e('div', { key: i, style: { position: 'absolute', left: i * P, top: 0, width: 40, height: 32, background: '#fff', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, ...(gaps.includes(i) ? { opacity: 0 } : {}), ...(kick && i === p + 2 ? run(`cvGone ${T} linear 1 forwards`) : {}), ...(thief && thief.phase === 1 && i === tIdx ? run(`cvGone ${T} linear 1 forwards`) : {}), ...(jam && i === p ? { animation: 'cvShake .25s linear infinite' } : {}) } },
+      i <= p ? [flap('left'), flap('right')] : null,
+      i > p ? tape() : i === p ? tape(`cvLid ${T} steps(1) infinite`) : null,
+      i > p + 4 ? sticker() : i === p + 4 ? sticker(`cvLid ${T} steps(1) infinite`) : null,
+      e('div', { key: 'l', style: { position: 'absolute', left: 5, bottom: 3, font: '13px/1 VT323,monospace', color: ink } }, '$')));
+    const head = (x, w, label) => e('div', { key: label, style: { position: 'absolute', left: x - (w - 40) / 2, top: 6, width: w, height: 12, background: '#F4F5F6', border: `2px solid ${ink}`, boxSizing: 'border-box', font: "6px/8px 'Press Start 2P',monospace", textAlign: 'center', color: ink } }, label);
+    const ram = (x, color) => [
+      e('div', { key: 'r' + x, style: { position: 'absolute', left: x + 18, top: 18, width: 4, height: 16, background: ink, ...run(`cvPress ${T} steps(4) infinite`) } }),
+      e('div', { key: 'p' + x, style: { position: 'absolute', left: x - 4, top: 22, width: 48, height: 10, background: color, border: `2px solid ${ink}`, boxSizing: 'border-box', ...run(`cvPress ${T} steps(4) infinite`) } })];
+    const gear = (x, y, s, rev) => e('div', { key: 'g' + x, style: { position: 'absolute', left: x, top: y, width: s, height: s, borderRadius: '50%', border: `3px dashed ${ink}`, boxSizing: 'border-box', background: '#fff', ...run(`cvSpin ${rev ? 1.6 : 1.2}s linear infinite ${rev ? 'reverse' : ''}`) } });
+    const fits = (x) => x > -40 && x < width - 40;
+    const hud = jam ? `HALTED · ${jam.code}` : 'RUNNING';
+    return e('div', { style: { position: 'absolute', inset: 0, overflow: 'hidden', '--p': P + 'px', '--ps': jam ? 'paused' : 'running', background: jam ? 'repeating-linear-gradient(45deg,#fff 0 14px,#FDECEC 14px 28px)' : '#fff' } },
+      e('div', { style: { position: 'absolute', left: 0, right: 0, top: 0, height: 6, background: ink } }),
+      fits(dropX) && [head(dropX, 48, 'FILL'), e('div', { key: 'd', style: { position: 'absolute', left: dropX + 14, top: 20, width: 12, height: 9, background: '#fff', border: `2px solid ${ink}`, ...run(`cvDrop ${T} linear infinite`) } })],
+      fits(pressX) && [head(pressX, 56, 'SEAL'), ...ram(pressX, grn)],
+      fits(scanX) && [head(scanX, 48, 'QC'), e('div', { key: 'sc', style: { position: 'absolute', left: scanX + 6, top: 18, width: 28, height: 30, background: `linear-gradient(180deg, ${jam || kick ? red : grn}, transparent)`, ...run('cvScan 1.2s ease-in-out infinite') } })],
+      fits(labX) && [head(labX, 56, 'STAMP'), ...ram(labX, ink)],
+      e('div', { onAnimationIteration: this.onCycle, style: { position: 'absolute', left: sl, top: BT, width: n * P, height: 32, ...run(`cvIdx ${T} linear infinite`) } }, boxes),
+      kick && fits(scanX) && [
+        e('div', { key: 'k' + kick.id, style: { position: 'absolute', left: scanX - 34, top: BT + 4, width: 30, height: 10, background: red, border: `2px solid ${ink}`, boxSizing: 'border-box', ...run(`cvKick ${T} steps(3) 1 forwards`) } }),
+        e('div', { key: 'f' + kick.id, style: { position: 'absolute', left: scanX, top: BT, width: 40, height: 32, background: '#fff', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, zIndex: 1, ...run(`cvFall ${T} cubic-bezier(.5,0,.9,.6) 1 forwards`) } },
+          e('div', { style: { position: 'absolute', left: -2, right: -2, top: -2, height: 8, background: grn, border: `2px solid ${ink}` } }),
+          e('div', { style: { position: 'absolute', left: 5, bottom: 3, font: '13px/1 VT323,monospace', color: ink } }, '$')),
+        e('div', { key: 'x' + kick.id, style: { position: 'absolute', left: scanX - 18, top: 20, padding: '2px 4px', background: red, color: '#fff', border: `2px solid ${ink}`, font: "6px/1.6 'Press Start 2P',monospace", whiteSpace: 'nowrap', zIndex: 2, ...run(`cvFlash ${T} steps(1) 1 forwards`) } }, 'REJECTED')],
+      e('div', { style: { position: 'absolute', left: 0, right: 0, top: BT + 32, height: 12, border: `2px solid ${ink}`, background: `repeating-linear-gradient(90deg, ${ink} 0 2px, #fff 2px 18px)`, ...run(`cvTread ${T} linear infinite`) } }),
+      thief && this.thiefEl(sl + (tIdx + 1) * P + 20 - 24, width, thief.id),
+      Array.from({ length: Math.ceil(width / 144) + 1 }, (_, k) => gear(k * 144 + 40, BT + 46, 18, k % 2)),
+      e('div', { style: { position: 'absolute', left: 0, right: 0, top: BT + 66, height: 2, background: ink } }),
+      e('div', { style: { position: 'absolute', left: 12, right: 12, bottom: 6, display: 'flex', gap: 14, alignItems: 'center', font: '18px/1 VT323,monospace', color: ink, whiteSpace: 'nowrap', overflow: 'hidden' } },
+        e('span', { style: { width: 10, height: 10, flex: 'none', border: `2px solid ${ink}`, background: grn, ...(jam ? { animation: 'cvSiren .5s steps(1) infinite' } : {}) } }),
+        e('span', { style: { font: "7px/1.6 'Press Start 2P',monospace" } }, 'LINE 7 · ' + hud),
+        e('span', null, 'PACKED ' + String(this.state.packed).padStart(6, '0')),
+        e('span', { style: { color: '#6B7075' } }, 'REJECTED ' + this.state.rejects),
+        e('span', { style: { color: '#6B7075' } }, 'STOLEN ' + this.state.stolen),
+        e('span', { style: { color: '#6B7075' } }, 'INCIDENTS ' + this.state.incidents)),
+      jam && e('div', { style: { position: 'absolute', right: 16, top: 12, width: 250, maxWidth: 'calc(100% - 32px)', border: `2px solid ${ink}`, boxShadow: `4px 4px 0 ${ink}`, background: '#fff', animation: 'cvPop 160ms cubic-bezier(0.34,1.56,0.64,1) both', zIndex: 2 } },
+        e('div', { style: { height: 22, background: red, borderBottom: `2px solid ${ink}`, display: 'flex', alignItems: 'center', padding: '0 6px', color: '#fff', font: "7px/1.6 'Press Start 2P',monospace" } }, 'ERROR ' + jam.code),
+        e('div', { style: { padding: '8px 10px', display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' } },
+          e('span', { style: { font: '18px/1.05 VT323,monospace', color: ink } }, jam.msg),
+          e('button', { onClick: this.clearJam, style: { flex: 'none', font: "7px/1.6 'Press Start 2P',monospace", padding: '6px 8px', border: `2px solid ${ink}`, background: grn, boxShadow: `2px 2px 0 ${ink}`, cursor: 'pointer', color: ink } }, 'RETRY'))));
+  }
+  thiefEl(x, width, id) {
+    const e = React.createElement, s = 3, ink = '#191C1F', TT = '7.2s', skin = 'url(/static/xEndeavour-skin.png)';
+    const run = (an) => ({ animation: an, animationPlayState: 'var(--ps)' });
+    const p3 = { position: 'absolute', transformStyle: 'preserve-3d' };
+    const cub = (w, h, d, u, v, k) => {
+      const W = w * s, H = h * s, D = d * s;
+      const face = (fw, fh, bu, bv, tf, fk) => e('div', { key: fk, style: { position: 'absolute', left: (W - fw * s) / 2, top: (H - fh * s) / 2, width: fw * s, height: fh * s, backgroundImage: skin, backgroundSize: `${64 * s}px ${64 * s}px`, backgroundPosition: `${-bu * s}px ${-bv * s}px`, imageRendering: 'pixelated', backfaceVisibility: 'hidden', transform: tf } });
+      return e('div', { key: k, style: { ...p3, left: 0, top: 0, width: W, height: H } },
+        face(w, h, u + d, v + d, `translateZ(${D / 2}px)`, 'f'),
+        face(w, h, u + 2 * d + w, v + d, `rotateY(180deg) translateZ(${D / 2}px)`, 'b'),
+        face(d, h, u, v + d, `rotateY(-90deg) translateZ(${W / 2}px)`, 'r'),
+        face(d, h, u + d + w, v + d, `rotateY(90deg) translateZ(${W / 2}px)`, 'l'),
+        face(w, d, u + d, v, `rotateX(90deg) translateZ(${H / 2}px)`, 't'),
+        face(w, d, u + d + w, v, `rotateX(-90deg) translateZ(${H / 2}px)`, 'm'));
+    };
+    const part = (k, l, t, w, h, d, uv, ov, anims) => {
+      let node = e('div', { style: { ...p3, left: 0, top: 0, width: w * s, height: h * s } }, cub(w, h, d, uv[0], uv[1], 'base'),
+        e('div', { key: 'ov', style: { ...p3, left: 0, top: 0, width: w * s, height: h * s, transform: `scale3d(${(w + 1) / w},${(h + 1) / h},${(d + 1) / d})` } }, cub(w, h, d, ov[0], ov[1], 'o')));
+      for (const an of anims) node = e('div', { style: { ...p3, left: 0, top: 0, width: w * s, height: h * s, transformOrigin: `50% ${s * 2}px`, ...run(an) } }, node);
+      return e('div', { key: k, style: { ...p3, left: l * s, top: t * s, width: w * s, height: h * s } }, node);
+    };
+    const legs = '0.42s ease-in-out infinite alternate';
+    return e('div', { key: 't' + id, style: { position: 'absolute', left: x, top: 22, width: 16 * s, height: 32 * s, perspective: 700, zIndex: 3, '--d': (width + 80 - x) + 'px', ...run(`thMove ${TT} linear 1 forwards`) } },
+      e('div', { style: { ...p3, left: 0, top: 0, width: 16 * s, height: 32 * s, transformOrigin: '50% 50%', ...run(`thTurn ${TT} linear 1 forwards`) } },
+        part('h', 4, 0, 8, 8, 8, [0, 0], [32, 0], []),
+        part('b', 4, 8, 8, 12, 4, [16, 16], [16, 32], []),
+        part('ra', 0, 8, 4, 12, 4, [40, 16], [40, 32], [`thLegB ${legs}`, `thArm ${TT} linear 1 forwards`]),
+        part('la', 12, 8, 4, 12, 4, [32, 48], [48, 48], [`thLegA ${legs}`, `thArm ${TT} linear 1 forwards`]),
+        part('rl', 4, 20, 4, 12, 4, [0, 16], [0, 32], [`thLegA ${legs}`]),
+        part('ll', 8, 20, 4, 12, 4, [16, 48], [0, 48], [`thLegB ${legs}`])),
+      e('div', { style: { position: 'absolute', left: 4, top: 30, width: 40, height: 32, background: '#fff', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, ...run(`thBox ${TT} steps(1) 1 forwards`) } },
+        e('div', { style: { position: 'absolute', left: -2, right: -2, top: -2, height: 8, background: '#3DDC84', border: `2px solid ${ink}` } }),
+        e('div', { style: { position: 'absolute', right: 4, top: 10, width: 12, height: 9, background: ink } }),
+        e('div', { style: { position: 'absolute', left: 5, bottom: 3, font: '13px/1 VT323,monospace', color: ink } }, '$')),
+      e('div', { style: { position: 'absolute', left: -10, top: -22, padding: '2px 5px', background: '#fff', border: `2px solid ${ink}`, font: '16px/1 VT323,monospace', color: ink, whiteSpace: 'nowrap', ...run(`thSay ${TT} linear 1 forwards`) } }, 'xEndeavour: yoink'));
+  }
+  onCycle = (ev) => ev && (ev.target !== ev.currentTarget || ev.animationName !== 'cvIdx') ? null : this.setState(s => {
+    const p = this.station;
+    return {
+      packed: s.packed + (s.kick ? 0 : 1),
+      gaps: [...s.gaps.map(g => g + 1), ...(s.kick ? [p + 3] : []), ...(s.thief && s.thief.phase === 1 ? [this.thiefIdx + 1] : [])].filter(g => g < 80),
+      kick: s.pendingReject ? { id: Date.now() } : null,
+      ...(() => {
+        const t = s.thief, ti = this.thiefIdx;
+        if (t) return { thief: t.phase >= 2 ? null : { ...t, phase: t.phase + 1 }, stolen: s.stolen + (t.phase === 1 ? 1 : 0) };
+        if (s.pendingThief) return { thief: { id: Date.now(), phase: 0 }, pendingThief: false };
+        return {};
+      })(),
+      rejects: s.rejects + (s.pendingReject ? 1 : 0),
+      pendingReject: false,
+    };
+  });
+  clearJam = () => { clearTimeout(this.jt); this.setState({ jam: null }); };
+  scheduleJam() {
+    const errs = [['27-B', 'Box jammed at SEAL.'], ['0x0F', 'Tape roll empty. Requisition pending.'], ['403', 'Box lacks Form 27-B signature.'], ['QC-9', 'Scanner: box too square.'], ['INK', 'Stamp ink low. Approval required.'], ['OT-1', 'Overtime not approved.'], ['418', 'Box refuses to be packed.']];
+    this.st = setTimeout(() => {
+      const st = this.state, r = Math.random();
+      if (st.jam || st.kick || st.thief || st.pendingThief) {}
+      else if (!this.thiefSeen || r < 0.3) { this.thiefSeen = true; this.setState({ pendingThief: true }); }
+      else if (r < 0.6) this.setState({ pendingReject: true });
+      else if (r < 0.85) {
+        const [code, msg] = errs[Math.floor(Math.random() * errs.length)];
+        this.setState(s => ({ jam: { code, msg }, incidents: s.incidents + 1 }));
+        this.jt = setTimeout(this.clearJam, 6000);
+      }
+      this.scheduleJam();
+    }, this.thiefSeen ? 4000 + Math.random() * 7000 : 1500);
+  }
+  spark(left, top, size, delay, color) {
+    const e = React.createElement;
+    return e('div', { style: { position: 'absolute', left, top, width: size, height: size, animation: `spk 3s ${delay}s infinite`, pointerEvents: 'none' } },
+      e('svg', { viewBox: '0 0 20 20', width: size, height: size },
+        e('polygon', { points: '10,0 12,8 20,10 12,12 10,20 8,12 0,10 8,8', fill: color || '#3DDC84', stroke: '#191C1F', strokeWidth: 1 })));
+  }
+  renderVals() {
+    const s = this.state, a = s.accounts[s.sel], f = this.fmt;
+    const tabs = ['ACCOUNTS', 'CARDS', 'LOANS', 'BUSINESS', 'WITHDRAW', 'SECURITY'];
+    const hist = s.hist[s.sel];
+    return {
+      tabs: tabs.map((label, i) => ({ label, go: () => {}, bg: i === 0 ? '#3DDC84' : '#FFFFFF', shadow: i === 0 ? 'none' : '3px 3px 0 #191C1F', tf: i === 0 ? 'translate(3px,3px)' : 'none' })),
+      total: f(s.accounts.reduce((t, x) => t + x.bal, 0)),
+      accounts: s.accounts.map((x, i) => ({
+        label: `${x.label} ····${x.last}`, meta: 'no. ' + x.no + (x.held ? ` · ${f(x.held)} held` : ''), tag: x.tag || null, bal: f(x.bal), chip: x.chip,
+        bg: i === s.sel ? '#FFFFFF' : '#F4F5F6', shadow: i === s.sel ? '3px 3px 0 #3DDC84' : 'none',
+        pick: () => this.setState({ sel: i, msg: '' }),
+      })),
+      selShort: `${a.label.toUpperCase()} ····${a.last}`,
+      selAvail: `$${f(a.bal - (a.held || 0))} available`,
+      to: s.to, amt: s.amt, memo: s.memo,
+      setTo: (e) => this.setState({ to: e.target.value }),
+      setAmt: (e) => this.setState({ amt: e.target.value.replace(/[^\d.]/g, '') }),
+      setMemo: (e) => this.setState({ memo: e.target.value }),
+      payees: ['@alex_builds', '@diamond_mart', '@sis_mc'].map(name => ({ name, use: () => this.setState({ to: name }) })),
+      send: this.send, msg: s.msg, msgColor: s.ok ? '#0B7A55' : '#E5484D',
+      schedules: [{ to: 'Rent @ Spawn', amt: '400.00', when: 'monthly · next Nov 1' }, { to: '@sis_mc', amt: '25.00', when: 'weekly · next Fri' }],
+      history: hist.map(r => ({ ...r, amt: (r.amt < 0 ? '-' : '+') + f(r.amt), color: r.amt < 0 ? '#E5484D' : '#0B7A55', anim: r.id && r.id === s.fresh ? 'rowIn 1.2s ease-out' : 'none' })),
+      noHistory: hist.length === 0,
+      belt: this.conveyor(Math.max(s.w, 400), Math.max(3, Math.round(s.w / 72 / 2) - 3)),
+      spark1: this.spark('97%', 10, 22, 0),
+      spark2: this.spark(4, '60%', 16, 1.3, '#191C1F'),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -22,8 +22,7 @@ class Customer:
     handle: str
     display_name: str
     role: str
-    totp_enabled: bool
-    totp_secret: str | None
+    discord_id: str | None
 
 
 @dataclass(frozen=True)
@@ -72,18 +71,22 @@ def client_ip(request: Request) -> str:
     return peer
 
 
-async def create_session(conn: AsyncConnection, customer_id: UUID, request: Request) -> str:
+async def create_session(
+    conn: AsyncConnection, customer_id: UUID, request: Request, *, twofa_verified: bool
+) -> str:
+    """Only a session with twofa_verified authenticates (see current_customer)."""
     token = new_token()
     await conn.execute(
         text(
-            "INSERT INTO sessions (token_hash, customer_id, expires_ts, user_agent) "
-            "VALUES (:h, :c, :e, :ua)"
+            "INSERT INTO sessions (token_hash, customer_id, expires_ts, user_agent, "
+            "twofa_verified) VALUES (:h, :c, :e, :ua, :v)"
         ),
         {
             "h": sha256_hex(token),
             "c": customer_id,
             "e": datetime.now(UTC) + timedelta(hours=settings.session_ttl_hours),
             "ua": (request.headers.get("user-agent") or "")[:200],
+            "v": twofa_verified,
         },
     )
     return token
@@ -108,19 +111,19 @@ async def current_customer(request: Request, conn: AsyncConnection = Depends(get
     row = (
         await conn.execute(
             text(
-                "SELECT c.customer_id, c.handle, c.display_name, c.role, c.totp_enabled, "
-                "c.totp_secret, c.status FROM sessions s JOIN customers c USING (customer_id) "
-                "WHERE s.token_hash = :h AND s.expires_ts > now()"
+                "SELECT c.customer_id, c.handle, c.display_name, c.role, c.discord_id, "
+                "c.status FROM sessions s JOIN customers c USING (customer_id) "
+                "WHERE s.token_hash = :h AND s.expires_ts > now() AND s.twofa_verified"
             ),
             {"h": sha256_hex(token)},
         )
     ).first()
     if row is None:
         raise HTTPException(401, "session expired")
-    if row[6] != "active":
-        raise HTTPException(403, f"account {row[6]}")
+    if row[5] != "active":
+        raise HTTPException(403, f"account {row[5]}")
     ratelimit.hit(f"cust:{row[0]}", limit=240)
-    return Customer(row[0], row[1], row[2], row[3], row[4], row[5])
+    return Customer(row[0], row[1], row[2], row[3], row[4])
 
 
 async def require_admin(customer: Customer = Depends(current_customer)) -> Customer:

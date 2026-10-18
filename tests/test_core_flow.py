@@ -1,15 +1,28 @@
 import secrets
 from decimal import Decimal
 
-from app.security import totp_now
+from sqlalchemy import text
+
+from app import db
+from tests.fakes import dm_code
 
 
-async def enroll_2fa(c):
-    secret = (await c.post("/auth/totp/enroll")).json()["secret"]
-    r = await c.post("/auth/totp/confirm", json={"code": totp_now(secret)})
-    assert r.status_code == 200, r.text
-    c.totp = secret
-    c.me["totp_enabled"] = True
+async def link_discord(c):
+    """Give a dev-login customer a Discord id, as if they had signed in with Discord, so step-up
+    codes can be DM'd to them (see conftest.DMS)."""
+    c.discord_id = str(secrets.randbelow(10**18))
+    async with db.engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE customers SET discord_id = :d WHERE handle = :h"),
+            {"d": c.discord_id, "h": c.me["handle"]},
+        )
+    c.me["discord"] = True
+
+
+async def confirm_step_up(c, challenge_id: str):
+    return await c.post(
+        "/api/step-up/confirm", json={"challenge_id": challenge_id, "code": dm_code(c.discord_id)}
+    )
 
 
 async def test_signup_creates_checking_and_savings(new_client):
@@ -81,22 +94,49 @@ async def test_step_up_required_for_large_external_transfer(new_client, fund):
     await fund(a, 2000)
     body = {"from_account": a.checking, "to": "@" + b.me["handle"], "amount": "800"}
     r = await a.post("/api/transfers", json=body)
-    assert r.status_code == 403 and "2FA" in r.text  # no 2FA enrolled yet
-    await enroll_2fa(a)
+    assert r.status_code == 403 and "Discord" in r.text  # prototype login: nowhere to DM a code
+    await link_discord(a)
     await a.refresh()
     r = await a.post("/api/transfers", json=body)
     assert r.status_code == 202 and r.json()["status"] == "step_up_required"
     cid = r.json()["challenge_id"]
-    bad = await a.post("/api/step-up/confirm", json={"challenge_id": cid, "code": "000000"})
-    assert bad.status_code == 400
-    ok = await a.post("/api/step-up/confirm", json={"challenge_id": cid, "code": totp_now(a.totp)})
+    from tests.fakes import DMS
+
+    assert DMS[-1][0] == a.discord_id and "800" in DMS[-1][1] and b.me["handle"] in DMS[-1][1]
+    code = dm_code(a.discord_id)
+    bad = "000000" if code != "000000" else "111111"
+    bad = await a.post("/api/step-up/confirm", json={"challenge_id": cid, "code": bad})
+    assert bad.status_code == 401 and bad.json()["detail"] == "bad_code"
+    assert await b.balance(b.checking) == "0"
+    ok = await confirm_step_up(a, cid)
     assert ok.status_code == 200 and ok.json()["status"] == "posted"
     assert await b.balance(b.checking) == "800.0000"
     # a challenge cannot be replayed
-    again = await a.post(
-        "/api/step-up/confirm", json={"challenge_id": cid, "code": totp_now(a.totp)}
+    again = await confirm_step_up(a, cid)
+    assert again.status_code == 410 and again.json()["detail"] == "already_used"
+
+
+async def test_step_up_code_belongs_to_its_customer_and_resend_replaces_it(new_client, fund):
+    a, b = await new_client("alice"), await new_client("bob")
+    await fund(a, 2000)
+    await link_discord(a)
+    await link_discord(b)
+    body = {"from_account": a.checking, "to": "@" + b.me["handle"], "amount": "700"}
+    cid = (await a.post("/api/transfers", json=body)).json()["challenge_id"]
+    # bob holds a's challenge id and code: still unknown to him
+    r = await b.post(
+        "/api/step-up/confirm", json={"challenge_id": cid, "code": dm_code(a.discord_id)}
     )
-    assert again.status_code == 404
+    assert r.status_code == 410 and r.json()["detail"] == "unknown"
+    old_code = dm_code(a.discord_id)
+    new = (await a.post("/api/step-up/resend", json={"challenge_id": cid})).json()["challenge_id"]
+    assert new != cid
+    assert (await confirm_step_up(a, cid)).status_code == 410  # old challenge is gone
+    r = await a.post("/api/step-up/confirm", json={"challenge_id": new, "code": old_code})
+    assert r.status_code in (200, 401)  # a fresh code; equal to the old one 1 in a million
+    if r.status_code == 401:
+        assert (await confirm_step_up(a, new)).status_code == 200
+    assert await b.balance(b.checking) == "700.0000"
 
 
 async def test_step_up_not_needed_between_own_accounts(new_client, fund):
@@ -116,19 +156,20 @@ async def test_step_up_not_needed_between_own_accounts(new_client, fund):
 async def test_step_up_challenge_locks_after_five_bad_codes(new_client, fund):
     a, b = await new_client("alice"), await new_client("bob")
     await fund(a, 2000)
-    await enroll_2fa(a)
+    await link_discord(a)
     await a.refresh()
     r = await a.post(
         "/api/transfers",
         json={"from_account": a.checking, "to": "@" + b.me["handle"], "amount": "600"},
     )
     cid = r.json()["challenge_id"]
-    for _ in range(5):
-        assert (
-            await a.post("/api/step-up/confirm", json={"challenge_id": cid, "code": "111111"})
-        ).status_code == 400
-    r = await a.post("/api/step-up/confirm", json={"challenge_id": cid, "code": totp_now(a.totp)})
-    assert r.status_code == 429
+    wrong = "111111" if dm_code(a.discord_id) != "111111" else "222222"
+    for i in range(5):  # the fifth wrong code itself reports the lockout, as on the Exchange
+        r = await a.post("/api/step-up/confirm", json={"challenge_id": cid, "code": wrong})
+        assert r.status_code == (429 if i == 4 else 401)
+    r = await confirm_step_up(a, cid)
+    assert r.status_code == 429 and r.json()["detail"] == "too_many_attempts"
+    assert await b.balance(b.checking) == "0"
 
 
 async def test_daily_limit(new_client, fund, engine):

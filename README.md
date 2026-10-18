@@ -36,8 +36,39 @@ BANK_DATABASE_URL=postgresql+asyncpg://USER:PW@HOST:PORT/bank_test pytest -q
 ```
 
 Config is in `.env` (never committed). Key settings: `BANK_DEV_LOGIN` (prototype login, turn off
-in production), `BANK_DISCORD_CLIENT_ID/SECRET` + `BANK_ADMIN_DISCORD_IDS` (real login),
+in production), `BANK_DISCORD_*` + `BANK_ADMIN_DISCORD_IDS` (real login, below),
 `BANK_STEP_UP_THRESHOLD` (default 500).
+
+## Login and 2FA (same as the Exchange)
+
+Discord OAuth with the Exchange's Discord application, then a 6-digit code that the Exchange's bot
+DMs to the user. No session exists until the code is entered. Codes expire after 5 minutes. Each
+code allows 5 wrong tries, and a user gets at most 3 codes per 10 minutes. The same DM codes
+confirm payments and withdrawals at or above `BANK_STEP_UP_THRESHOLD` to other people, invoice
+payments over it, and Minecraft unlinking. Code is in `app/api/auth_routes.py`,
+`app/services/twofa.py` and `app/services/discord.py`.
+
+```
+BANK_DISCORD_CLIENT_ID=<Exchange DISCORD_CLIENT_ID>
+BANK_DISCORD_CLIENT_SECRET=<Exchange DISCORD_CLIENT_SECRET>
+BANK_DISCORD_BOT_TOKEN=<Exchange DISCORD_BOT_TOKEN>
+BANK_DISCORD_GUILD_ID=<Exchange DISCORD_GUILD_ID>              # with the next line: blacklist gate
+BANK_DISCORD_BLACKLIST_ROLE_ID=<Exchange DISCORD_BLACKLIST_ROLE_ID>
+BANK_ADMIN_DISCORD_IDS=<your discord id>
+BANK_DEV_LOGIN=false
+```
+
+* In the Discord developer portal (the Exchange's app → OAuth2 → Redirects), add
+  `https://bank.installe.us/auth/discord/callback`.
+* The bank sends DMs over the REST API only and never opens a gateway connection, so it does not
+  interfere with the Exchange's running bot. A user must share a server with the bot and allow DMs
+  from server members, the same as on the Exchange.
+* The blacklist role is checked live at login, where it fails closed if Discord can't be reached.
+  It is checked again on `/auth/me`, cached for 5 minutes, and a blacklisted user is signed out
+  everywhere.
+* Differences from the Exchange, on purpose: the OAuth state is also bound to the browser by a
+  cookie, the code hash is salted with the challenge id, and resent codes still count towards the
+  resend limit. (The Exchange deletes them, so its limit never triggers.)
 
 ## Invariants worth knowing before you change anything
 
@@ -140,7 +171,8 @@ BANK_DC_FIRM_NAME=TSEGovtBank
 
 ## Not built yet
 
-* Real login: Discord OAuth is implemented but untested against Discord (no credentials yet).
+* Real login: Discord OAuth and DM 2FA are tested with Discord faked. Nothing has run against
+  real Discord yet.
 * Per-IP limits only throttle the public card endpoint; all other limits are per account or key.
 * The Exchange side still needs a user-facing flow (a "link bank account" field, the deposit
   reference convention and a deposit poller like the Meridian one).

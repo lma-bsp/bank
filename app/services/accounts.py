@@ -10,7 +10,6 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app import db
 from app.config import settings
 from app.services.audit import audit
 from app.services.ledger import InsufficientFunds, LedgerError, Leg, post_journal
@@ -331,61 +330,39 @@ def needs_step_up(amount: Decimal) -> bool:
     return amount >= Decimal(settings.step_up_threshold)
 
 
-async def start_step_up(conn, customer, purpose: str, payload: dict) -> UUID:
-    if not customer.totp_enabled:
-        raise HTTPException(403, f"enable 2FA to move {settings.step_up_threshold} or more")
-    return (
-        await conn.execute(
-            text(
-                "INSERT INTO step_up_challenges (customer_id, purpose, payload, expires_ts) "
-                "VALUES (:c, :p, CAST(:pl AS jsonb), now() + interval '5 minutes') "
-                "RETURNING challenge_id"
-            ),
-            {"c": customer.customer_id, "p": purpose, "pl": __import__("json").dumps(payload)},
-        )
-    ).scalar_one()
+def require_discord(customer, what: str) -> None:
+    """Codes are DM'd on Discord, so prototype-login customers cannot confirm anything."""
+    if not customer.discord_id:
+        raise HTTPException(403, f"sign in with Discord to {what}")
 
 
-async def consume_step_up(conn, customer, challenge_id: UUID, code: str) -> tuple[str, dict]:
-    from app.security import totp_verify
+async def start_step_up(conn, customer, purpose: str, payload: dict, context: str) -> str:
+    """DM a confirmation code naming `context` (what is being authorised); the action runs at
+    /api/step-up/confirm. A DM that cannot be delivered fails closed."""
+    from app.services import twofa
 
-    # No row lock here: a failed attempt is recorded on a second connection, which would wait
-    # forever on a lock this transaction holds. Single use is enforced by the atomic UPDATE below.
-    row = (
-        await conn.execute(
-            text(
-                "SELECT purpose, payload, attempts FROM step_up_challenges "
-                "WHERE challenge_id = :i AND customer_id = :c AND consumed_ts IS NULL "
-                "AND expires_ts > now()"
-            ),
-            {"i": challenge_id, "c": customer.customer_id},
-        )
-    ).first()
-    if row is None:
-        raise HTTPException(404, "challenge not found or expired")
-    if row[2] >= 5:
-        raise HTTPException(429, "too many attempts")
-    if not customer.totp_secret or not totp_verify(customer.totp_secret, code):
-        async with db.engine.begin() as c2:  # own connection: survives the request rollback
-            await c2.execute(
-                text(
-                    "UPDATE step_up_challenges SET attempts = attempts + 1 WHERE challenge_id = :i"
-                ),
-                {"i": challenge_id},
-            )
-        raise HTTPException(400, "wrong code")
-    won = (
-        await conn.execute(
-            text(
-                "UPDATE step_up_challenges SET consumed_ts = now() "
-                "WHERE challenge_id = :i AND consumed_ts IS NULL RETURNING 1"
-            ),
-            {"i": challenge_id},
-        )
-    ).first()
-    if won is None:
-        raise HTTPException(404, "challenge not found or expired")
-    return row[0], row[1]
+    require_discord(customer, f"move {settings.step_up_threshold} or more")
+    challenge_id, delivery = await twofa.issue(
+        conn,
+        customer_id=customer.customer_id,
+        discord_id=customer.discord_id,
+        purpose=purpose,
+        request=None,
+        payload=payload,
+        context=context[:200],
+    )
+    if challenge_id is None:
+        raise twofa.delivery_error(delivery)
+    return challenge_id
+
+
+async def consume_step_up(conn, customer, challenge_id: str, code: str) -> tuple[str, dict]:
+    from app.services import twofa
+
+    v = await twofa.verify(
+        conn, challenge_id, code, purposes=twofa.STEP_UP, customer_id=customer.customer_id
+    )
+    return v.purpose, v.payload
 
 
 def new_idem(customer_id: UUID, client_key: str | None) -> str:

@@ -1,4 +1,4 @@
-import { h, $, fmt, when, api, say, run, setMsgEl, table } from './lib.js';
+import { h, $, fmt, when, api, say, run, setMsgEl, table, twofaError } from './lib.js';
 
 const root = $('#root');
 let me = null, cfg = {}, accts = [], sel = null, tab = 'accounts', msg;
@@ -34,9 +34,23 @@ async function render() {
   shell(body);
 }
 
+const LOGIN_ERRORS = {
+  discord_denied: 'Discord sign-in was cancelled.',
+  bad_state: 'That sign-in attempt expired. Please try again.',
+  discord_failed: 'Discord sign-in failed. Please try again.',
+  blacklisted: 'This Discord account is not allowed to use the bank.',
+  twofa_dm_blocked: 'We could not DM you your login code. Allow direct messages from server members in Discord (Privacy Settings for the server you share with the TSE bot), then sign in again.',
+  twofa_bot_unavailable: 'The login bot is temporarily unavailable. Please try again in a few minutes.',
+};
+
 function loginView() {
+  // The Discord callback lands on /app#2fa=<challenge> or /app#login_error=<code>.
+  const frag = new URLSearchParams(location.hash.slice(1));
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  if (frag.get('2fa')) return twoFactorView(frag.get('2fa'), Number(frag.get('expires_in')) || 300);
+  const le = frag.get('login_error');
   const name = h('input', { placeholder: 'pick a name', maxlength: 40 });
-  const err = h('div', { class: 'err' });
+  const err = h('div', { class: 'err' }, le ? (LOGIN_ERRORS[le] || (le.startsWith('account_') ? `This account is ${le.slice(8)}.` : le)) : '');
   root.replaceChildren(h('h1', {}, 'Bank'), h('div', { class: 'box' },
     h('h2', {}, 'Sign in'),
     cfg.discord ? h('div', { class: 'row' }, h('a', { href: '/auth/discord/login' }, h('button', { class: 'pri' }, 'Sign in with Discord'))) : null,
@@ -44,6 +58,49 @@ function loginView() {
       try { await api('/auth/dev-login', { body: { name: name.value } }); me = await api('/auth/me'); render(); }
       catch (e) { err.textContent = e.message; } } }, 'Enter (prototype login)')) : null,
     !cfg.discord && !cfg.dev_login ? h('p', { class: 'mut' }, 'No login method is configured.') : null, err));
+}
+
+// Second step of Discord login, as on the Exchange: 6-digit code from the bot's DM, auto-submit,
+// countdown, resend with a 30 s cooldown.
+function twoFactorView(challengeId, expiresIn) {
+  let expiresAt = Date.now() + expiresIn * 1000, resendAt = Date.now() + 30_000, busy = false;
+  const code = h('input', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, placeholder: '000000', style: 'width:140px;font-size:1.4em;letter-spacing:.2em' });
+  const err = h('div', { class: 'err', role: 'status' });
+  const left = h('span', { class: 'mut' });
+  const resend = h('button', {}, 'Resend code');
+  const tick = () => {
+    if (!left.isConnected) return clearInterval(timer);
+    const ms = Math.max(0, expiresAt - Date.now()), s = Math.floor(ms / 1000);
+    left.textContent = ms ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Code expired.';
+    const wait = Math.ceil((resendAt - Date.now()) / 1000);
+    resend.disabled = wait > 0; resend.textContent = wait > 0 ? `Resend code (${wait}s)` : 'Resend code';
+  };
+  const timer = setInterval(tick, 500);
+  const submit = async () => {
+    if (busy || code.value.length !== 6) return;
+    busy = true; err.textContent = '';
+    try {
+      await api('/auth/2fa/verify', { body: { challenge_id: challengeId, code: code.value } });
+      me = await api('/auth/me'); render();
+    } catch (e) { err.className = 'err'; err.textContent = twofaError(e.message); code.value = ''; code.focus(); }
+    busy = false;
+  };
+  code.addEventListener('input', () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); if (code.value.length === 6) submit(); });
+  resend.addEventListener('click', async () => {
+    err.textContent = '';
+    try {
+      const r = await api('/auth/2fa/resend', { body: { challenge_id: challengeId } });
+      challengeId = r.challenge_id; expiresAt = Date.now() + r.expires_in * 1000; resendAt = Date.now() + 30_000;
+      err.className = 'good'; err.textContent = 'A new code was sent.';
+    } catch (e) { err.className = 'err'; err.textContent = twofaError(e.message); }
+    tick();
+  });
+  root.replaceChildren(h('h1', {}, 'Bank'), h('div', { class: 'box' },
+    h('h2', {}, 'Check your Discord DMs'),
+    h('p', {}, 'The TSE bot sent you a 6-digit login code.'),
+    h('div', { class: 'row' }, code, h('button', { class: 'pri', onclick: submit }, 'Verify')),
+    h('div', { class: 'row' }, left, resend, h('a', { href: '/auth/discord/login' }, 'Start over')), err));
+  tick(); code.focus();
 }
 
 const acctLabel = (a) => `${a.org_name ? a.org_name + ' · ' : ''}${a.nickname || a.kind} ····${a.number.slice(-4)}`;
@@ -237,26 +294,20 @@ async function withdrawView() {
 
 // ------------------------------------------------------------------------------ security
 async function securityView() {
-  const code = h('input', { placeholder: '6-digit code', maxlength: 6, style: 'width:120px' }); const box = h('div', {});
   const link = await api('/api/minecraft/link').catch(() => ({ linked: false, enabled: false }));
-  const ucode = h('input', { placeholder: '2FA code', maxlength: 6, style: 'width:100px' });
   const mc = link.linked
     ? h('div', {}, h('p', { class: 'good' }, `Linked to ${link.username || link.uuid}.`),
-        h('div', { class: 'row' }, ucode, h('button', { class: 'danger', onclick: () => run(async () => { await api('/api/minecraft/unlink', { body: { code: ucode.value } }); render(); }) }, 'Unlink')))
+        h('div', { class: 'row' }, h('button', { class: 'danger', onclick: () => run(async () => { await api('/api/minecraft/unlink', { body: {} }); render(); }) }, 'Unlink')),
+        h('p', { class: 'mut' }, 'Unlinking is confirmed with a code sent to your Discord DMs.'))
     : !link.enabled && link.enabled !== undefined ? h('p', { class: 'mut' }, 'The in-game economy is not connected yet.')
     : link.pending ? h('div', {}, h('p', {}, `Pay exactly ${link.pending.amount} from your Minecraft account to ${link.pending.pay_to}.`),
         h('p', { class: 'mut' }, `Expires ${when(link.pending.expires)}. The payment is credited to your checking account. Refresh after paying.`),
         h('button', { onclick: () => render() }, 'Check again'))
-    : h('div', {}, h('p', { class: 'mut' }, 'Prove which Minecraft account is yours by paying a small exact amount. It is credited to you. Withdrawals only go to this account. Needs 2FA.'),
+    : h('div', {}, h('p', { class: 'mut' }, 'Prove which Minecraft account is yours by paying a small exact amount. It is credited to you. Withdrawals only go to this account.'),
         h('button', { class: 'pri', onclick: () => run(async () => { await api('/api/minecraft/link', { body: {} }); render(); }) }, 'Start linking'));
   return h('div', {}, h('div', { class: 'box' }, h('h2', {}, 'Two-factor authentication'),
-    me.totp_enabled ? h('p', { class: 'good' }, `On. Payments of ${fmt(cfg.step_up_threshold)} or more to other people ask for a code.`) : h('div', {},
-      h('p', {}, `Turn this on to send, schedule or withdraw ${fmt(cfg.step_up_threshold)} or more.`),
-      h('button', { onclick: () => run(async () => {
-        const r = await api('/auth/totp/enroll', { body: {} });
-        box.replaceChildren(h('p', {}, 'Add this secret to an authenticator app (Google Authenticator, 1Password, Authy…):'), h('pre', {}, r.secret), h('div', { class: 'row' }, code,
-          h('button', { class: 'pri', onclick: () => run(async () => { await api('/auth/totp/confirm', { body: { code: code.value } }); me = await api('/auth/me'); render(); }, 'Two-factor is on.') }, 'Confirm')));
-      }) }, 'Set up'), box)),
+    me.discord ? h('p', { class: 'good' }, `On. Sign-ins, payments and withdrawals of ${fmt(cfg.step_up_threshold)} or more to other people, and unlinking Minecraft are confirmed with a code the TSE bot sends to your Discord DMs. Keep DMs from server members open.`)
+      : h('p', { class: 'err' }, `You signed in with the prototype login. Sign in with Discord to move ${fmt(cfg.step_up_threshold)} or more or to link Minecraft.`)),
     h('div', { class: 'box' }, h('h2', {}, 'Minecraft account'), mc));
 }
 
@@ -276,7 +327,7 @@ async function adminView() {
       { t: '', f: (w) => row(h('button', { onclick: () => run(async () => { await api(`/admin/withdrawals/${w.withdrawal_id}/resolve`, { body: { outcome: 'completed' } }); render(); }) }, 'it went through'), h('button', { class: 'danger', onclick: () => run(async () => { await api(`/admin/withdrawals/${w.withdrawal_id}/resolve`, { body: { outcome: 'refund' } }); render(); }) }, 'refund')) }], held)),
     h('div', { class: 'box' }, h('h2', {}, 'Unmatched deposits'), table([{ t: 'Rail', f: (d) => d.rail }, { t: 'Reference', f: (d) => d.reference || '' }, { t: 'Amount', n: 1, f: (d) => fmt(d.amount) },
       { t: '', f: (d) => h('button', { onclick: () => { const t = prompt('Credit to (@handle or account number)'); if (t) run(async () => { await api('/admin/deposits/resolve', { body: { rail: d.rail, external_id: d.external_id, destination: t } }); render(); }); } }, 'assign') }], unm)),
-    h('div', { class: 'box' }, h('h2', {}, 'Customers'), table([{ t: 'Handle', f: (c) => '@' + c.handle }, { t: 'Role', f: (c) => c.role }, { t: 'Status', f: (c) => c.status }, { t: '2FA', f: (c) => (c.totp ? 'yes' : '') },
+    h('div', { class: 'box' }, h('h2', {}, 'Customers'), table([{ t: 'Handle', f: (c) => '@' + c.handle }, { t: 'Role', f: (c) => c.role }, { t: 'Status', f: (c) => c.status }, { t: 'Discord', f: (c) => (c.discord_id ? 'yes' : '') },
       { t: '', f: (c) => h('button', { onclick: () => run(async () => { await api(`/admin/customers/${c.customer_id}/status`, { body: { status: c.status === 'active' ? 'frozen' : 'active' } }); render(); }) }, c.status === 'active' ? 'freeze' : 'unfreeze') }], custs)),
     h('div', { class: 'box' }, h('h2', {}, 'Tools'),
       row('Mock deposit (dev only):', dd, da, h('button', { onclick: () => run(async () => { const r = await api('/admin/dev/mock-deposit', { body: { destination: dd.value, amount: da.value } }); say(r.status, true); render(); }) }, 'Deposit')),
