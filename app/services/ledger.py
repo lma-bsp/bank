@@ -31,11 +31,32 @@ async def post_journal(
     memo: str | None = None,
     reverses: UUID | None = None,
 ) -> tuple[UUID, bool]:
-    """Post a balanced journal. Returns (journal_id, created).
+    """Post a balanced journal atomically (savepoint), so a rejected journal leaves no trace
+    even if the caller catches the error and commits.
 
-    A repeated idempotency_key returns the original journal with created=False
-    and writes nothing. Runs inside the caller's transaction.
+    Returns (journal_id, created). A repeated idempotency_key returns the original journal
+    with created=False and writes nothing.
     """
+    async with conn.begin_nested():
+        return await _post_journal(
+            conn,
+            kind=kind,
+            idempotency_key=idempotency_key,
+            legs=legs,
+            memo=memo,
+            reverses=reverses,
+        )
+
+
+async def _post_journal(
+    conn: AsyncConnection,
+    *,
+    kind: str,
+    idempotency_key: str,
+    legs: list[Leg],
+    memo: str | None = None,
+    reverses: UUID | None = None,
+) -> tuple[UUID, bool]:
     if len(legs) < 2:
         raise LedgerError("a journal needs at least two legs")
     if sum((leg.amount for leg in legs), Decimal(0)) != 0:

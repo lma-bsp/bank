@@ -85,7 +85,8 @@ async def test_db_rejects_unbalanced_even_if_service_bypassed(engine):
         j = (
             await c.execute(
                 text(
-                    "INSERT INTO journals (kind, idempotency_key) VALUES ('x', :k) RETURNING journal_id"
+                    "INSERT INTO journals (kind, idempotency_key) "
+                    "VALUES ('x', :k) RETURNING journal_id"
                 ),
                 {"k": f"t:{uuid4()}"},
             )
@@ -99,7 +100,7 @@ async def test_db_rejects_unbalanced_even_if_service_bypassed(engine):
 
 
 async def test_append_only(conn):
-    a, b = await mk(conn), await mk(conn)
+    a = await mk(conn)
     await fund(conn, a, 5)
     with pytest.raises(Exception, match="append-only"):
         await conn.execute(text("DELETE FROM postings WHERE account_id = :a"), {"a": a})
