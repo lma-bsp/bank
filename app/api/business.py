@@ -179,9 +179,9 @@ async def approvals(
     rows = (
         await conn.execute(
             text(
-                "SELECT action_id, kind, payload, status, created_ts, c.handle FROM pending_actions p "
+                "SELECT p.action_id, p.kind, p.payload, p.status, p.created_ts, c.handle FROM pending_actions p "
                 "JOIN customers c ON c.customer_id = p.requested_by "
-                "WHERE org_id=:o ORDER BY created_ts DESC LIMIT 50"
+                "WHERE p.org_id=:o ORDER BY p.created_ts DESC LIMIT 50"
             ),
             {"o": org_id},
         )

@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # Step-up: transfers/withdrawals at or above this need a TOTP confirmation.
     step_up_threshold: str = "500"
     allow_private_webhooks: bool = False  # tests only
-    trusted_proxies: str = "127.0.0.1,172.17.0.1,172.18.0.1"
+    trusted_proxies: str = "127.0.0.0/8,172.16.0.0/12"
 
     model_config = {"env_prefix": "BANK_"}
 

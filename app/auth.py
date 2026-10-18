@@ -40,15 +40,34 @@ async def get_conn() -> AsyncIterator[AsyncConnection]:
         yield conn
 
 
+def _trusted_nets():
+    import ipaddress
+
+    return [
+        ipaddress.ip_network(p.strip(), strict=False)
+        for p in settings.trusted_proxies.split(",")
+        if p.strip()
+    ]
+
+
+def _is_trusted(addr: str) -> bool:
+    import ipaddress
+
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return any(ip in net for net in _trusted_nets())
+
+
 def client_ip(request: Request) -> str:
     """Rightmost untrusted hop of X-Forwarded-For (the edge appends the real peer)."""
     peer = request.client.host if request.client else "unknown"
-    trusted = {p.strip() for p in settings.trusted_proxies.split(",") if p.strip()}
-    if peer not in trusted:
+    if not _is_trusted(peer):
         return peer
     hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
     for h in reversed(hops):
-        if h not in trusted:
+        if not _is_trusted(h):
             return h
     return peer
 
