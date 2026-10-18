@@ -1,0 +1,28 @@
+name: bank
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: bank
+      POSTGRES_PASSWORD: ${BANK_DB_PASSWORD:?set BANK_DB_PASSWORD}
+      POSTGRES_DB: bank
+    volumes: [bank_pgdata:/var/lib/postgresql/data]
+    shm_size: 1gb
+    logging: &log {driver: json-file, options: {max-size: "20m", max-file: "5"}}
+    networks: [bank]
+
+  api:
+    build: {context: ., dockerfile: docker/Dockerfile}
+    environment:
+      BANK_DATABASE_URL: postgresql+asyncpg://bank:${BANK_DB_PASSWORD}@postgres:5432/bank
+    depends_on: [postgres]
+    ports: ["127.0.0.1:8210:8210"]
+    logging: *log
+    networks: [bank]
+
+volumes:
+  bank_pgdata:
+
+networks:
+  bank: {}
