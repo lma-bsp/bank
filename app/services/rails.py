@@ -7,6 +7,7 @@ Rules copied from the Exchange's treasury adapters because they earned their kee
 """
 
 import json
+import logging
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
@@ -23,12 +24,17 @@ from app.services import webhooks
 from app.services.audit import audit
 from app.services.ledger import Leg, post_journal, reverse_journal
 
+log = logging.getLogger("bank.rails")
+
 
 @dataclass
 class RailTx:
     external_id: str
     amount: Decimal
     reference: str | None
+    payer: str | None = None  # who sent it, if the rail knows (a Minecraft UUID for DC)
+    memo: str | None = None
+    raw: dict | None = None
 
 
 @dataclass
@@ -49,6 +55,11 @@ class Rail(Protocol):
     ) -> WithdrawResult: ...
 
     async def health(self) -> bool: ...
+
+    # Optional hook: `async def route(self, conn, tx) -> str | None` returns where an inbound
+    # transaction should be credited (account id, number or @handle). Rails without it use
+    # tx.reference. Optional attribute `uses_linked_minecraft = True` makes withdrawals go only
+    # to the customer's verified Minecraft account.
 
 
 class MockRail:
@@ -91,17 +102,32 @@ if settings.environment in ("dev", "test") or settings.dev_login:
 
 
 async def credit_deposit(
-    conn: AsyncConnection, *, rail: str, external_id: str, amount: Decimal, reference: str | None
+    conn: AsyncConnection,
+    *,
+    rail: str,
+    external_id: str,
+    amount: Decimal,
+    reference: str | None,
+    payer: str | None = None,
+    raw: dict | None = None,
 ) -> str:
     """Credit an inbound rail transaction exactly once. Returns credited | unmatched | duplicate."""
     amount = accts.money(amount)
     inserted = (
         await conn.execute(
             text(
-                "INSERT INTO rail_transactions (rail, external_id, direction, amount, reference, status) "
-                "VALUES (:r,:e,'in',:a,:ref,'unmatched') ON CONFLICT DO NOTHING RETURNING 1"
+                "INSERT INTO rail_transactions (rail, external_id, direction, amount, reference, status, "
+                "payer, raw) VALUES (:r,:e,'in',:a,:ref,'unmatched',:p,CAST(:raw AS jsonb)) "
+                "ON CONFLICT DO NOTHING RETURNING 1"
             ),
-            {"r": rail, "e": external_id, "a": amount, "ref": reference},
+            {
+                "r": rail,
+                "e": external_id,
+                "a": amount,
+                "ref": reference,
+                "p": payer,
+                "raw": json.dumps(raw) if raw is not None else None,
+            },
         )
     ).first()
     if not inserted:
@@ -168,16 +194,25 @@ async def poll_rails() -> int:
             ).scalar()
             txs, nxt = await rail.list_transactions(cur)
             for t in txs:
-                if (
-                    await credit_deposit(
-                        conn,
-                        rail=key,
-                        external_id=t.external_id,
-                        amount=t.amount,
-                        reference=t.reference,
-                    )
-                    == "credited"
-                ):
+                reference = t.reference
+                if hasattr(rail, "route"):
+                    # a routing failure must not lose the transaction: park it instead
+                    try:
+                        async with conn.begin_nested():
+                            reference = await rail.route(conn, t)
+                    except Exception:
+                        log.exception("routing failed for %s:%s", key, t.external_id)
+                        reference = None
+                outcome = await credit_deposit(
+                    conn,
+                    rail=key,
+                    external_id=t.external_id,
+                    amount=t.amount,
+                    reference=reference,
+                    payer=t.payer,
+                    raw=t.raw,
+                )
+                if outcome == "credited":
                     n += 1
             await conn.execute(
                 text(

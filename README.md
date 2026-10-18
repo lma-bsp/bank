@@ -76,9 +76,45 @@ in production), `BANK_DISCORD_CLIENT_ID/SECRET` + `BANK_ADMIN_DISCORD_IDS` (real
 Note the Exchange also needs a user-facing flow (a "link bank account" field, the deposit
 reference convention, and a deposit poller like the Meridian one). That is not built yet.
 
+## DC Treasury (the in-game economy)
+
+Same upstream API and conventions as the Exchange's integration, but the bank has its own client
+(`app/services/dc_treasury.py`) and **its own DC firm account and API token**. Do not point it at
+the Exchange's firm: both services would see each other's deposits, and the bank would park or
+mis-credit the Exchange's traffic.
+
+Enable it by setting these in `.env`, then `docker compose up -d` (api and worker both read them):
+
+```
+BANK_DC_TOKEN=<JWT for the bank's firm>
+BANK_DC_ACCOUNT_ID=<account id that receives deposits>
+BANK_DC_FIRM_NAME=<firm name customers pay, shown in the link instructions>
+# optional, if payouts come from a different firm than deposits land in (as on the Exchange):
+BANK_DC_PAYOUT_TOKEN=
+BANK_DC_PAYOUT_ACCOUNT_ID=
+# optional: BANK_DC_INBOUND_SINCE=<ISO time>  BANK_DC_LINK_COOLDOWN_HOURS=24
+```
+
+* **Deposits:** the worker polls the account feed every 20s (page-numbered, newest first, deduped
+  on `txnId`). The first poll after enabling only sets a watermark: nothing from before that is
+  ever credited (override with `BANK_DC_INBOUND_SINCE` on purpose). A payment is credited to
+  (1) an account number in its memo, which also lets players pay a business in-game, otherwise
+  (2) the sender's verified Minecraft account's checking, otherwise (3) it is parked in Admin ->
+  Unmatched deposits.
+* **Linking:** Security tab -> Minecraft account. The customer needs 2FA, pays a unique 2-decimal
+  amount from their Minecraft account, and the poller links the sender. That payment is credited to
+  them. One Minecraft account can belong to one customer. Unlinking needs a 2FA code.
+* **Withdrawals:** only to the verified Minecraft account (the client cannot choose a
+  destination), and a freshly linked account has a 24h cool-down. A 4xx from DC reverses the
+  withdrawal; a timeout, 5xx or 409 is `held` for an admin, because the money may have moved.
+* **Check it:** Admin -> Health shows balance, linked count and unmatched count, and
+  `GET /admin/dc/status` returns the same.
+* Token rotation is not automated (the Exchange stores rotated tokens in its DB). If the token is
+  rotated, update `.env` and restart.
+
 ## Not built yet
 
-* A DC Treasury rail (deposits and payouts for the real in-game economy): the `Rail` protocol and
-  a `MockRail` exist, but there is no adapter, because it needs that API's details and credentials.
 * Real login: Discord OAuth is implemented but untested against Discord (no credentials yet).
 * Per-IP limits only throttle the public card endpoint; all other limits are per account or key.
+* The Exchange side still needs a user-facing flow (a "link bank account" field, the deposit
+  reference convention and a deposit poller like the Meridian one).

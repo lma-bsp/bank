@@ -14,7 +14,9 @@ from app import ratelimit
 from app.auth import Customer, current_customer, get_conn
 from app.security import verify_signature
 from app.services import accounts as accts
+from app.services import dc_treasury as dc
 from app.services import rails
+from app.services.audit import audit
 
 router = APIRouter(tags=["rails"])
 
@@ -27,7 +29,7 @@ async def list_rails() -> list[str]:
 class WithdrawIn(BaseModel):
     account_id: UUID
     rail: str
-    destination: str = Field(min_length=1, max_length=120)
+    destination: str = Field(default="", max_length=120)  # ignored for linked-account rails
     amount: Decimal = Field(gt=0, max_digits=16, decimal_places=4)
 
 
@@ -38,11 +40,23 @@ async def withdraw(
     conn: AsyncConnection = Depends(get_conn),
 ):
     await accts.require(conn, customer.customer_id, body.account_id, "pay")
-    rails.get_rail(body.rail)
+    rail = rails.get_rail(body.rail)
+    destination = body.destination
+    if getattr(rail, "uses_linked_minecraft", False):
+        # Payouts go only to the customer's own verified Minecraft account, never to a
+        # destination the client names.
+        link = await dc.linked_uuid(conn, customer.customer_id)
+        if link is None:
+            raise HTTPException(409, "link your Minecraft account first (Security tab)")
+        wait = dc.cooldown_remaining(link[1])
+        if wait.total_seconds() > 0:
+            hours = int(wait.total_seconds() // 3600) + 1
+            raise HTTPException(403, f"newly linked accounts can be paid out in about {hours}h")
+        destination = link[0]
     payload = {
         "account_id": str(body.account_id),
         "rail": body.rail,
-        "destination": body.destination,
+        "destination": destination,
         "amount": str(body.amount),
         "withdrawal_id": str(uuid4()),
     }
@@ -198,3 +212,78 @@ async def rail_payout(
         {"c": p["client_id"], "k": body.idempotency_key, "r": json.dumps(resp)},
     )
     return resp
+
+
+# --- Minecraft account link (DC Treasury) --------------------------------------------------
+
+
+@router.get("/api/minecraft/link")
+async def link_status(
+    customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    link = await dc.linked_uuid(conn, customer.customer_id)
+    if link:
+        name = (
+            await conn.execute(
+                text("SELECT mc_username FROM minecraft_links WHERE customer_id=:c"),
+                {"c": customer.customer_id},
+            )
+        ).scalar()
+        wait = dc.cooldown_remaining(link[1])
+        return {
+            "linked": True,
+            "username": name,
+            "uuid": link[0],
+            "payout_ready": wait.total_seconds() <= 0,
+            "payout_wait_hours": round(wait.total_seconds() / 3600, 1),
+        }
+    pending = (
+        await conn.execute(
+            text(
+                "SELECT amount, expires_ts FROM minecraft_link_challenges WHERE customer_id=:c "
+                "AND status='pending' AND expires_ts > now()"
+            ),
+            {"c": customer.customer_id},
+        )
+    ).first()
+    return {
+        "linked": False,
+        "enabled": "dc_treasury" in rails.enabled_rails(),
+        "pending": dc._challenge(pending[0], pending[1]) if pending else None,
+    }
+
+
+@router.post("/api/minecraft/link")
+async def link_start(
+    customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    if "dc_treasury" not in rails.enabled_rails():
+        raise HTTPException(409, "DC Treasury is not connected yet")
+    return await dc.start_link(conn, customer)
+
+
+class CodeIn(BaseModel):
+    code: str = Field(min_length=6, max_length=6)
+
+
+@router.post("/api/minecraft/unlink")
+async def link_remove(
+    body: CodeIn,
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    from app.security import totp_verify
+
+    if (
+        not customer.totp_enabled
+        or not customer.totp_secret
+        or not totp_verify(customer.totp_secret, body.code)
+    ):
+        raise HTTPException(400, "wrong code")
+    await conn.execute(
+        text("DELETE FROM minecraft_links WHERE customer_id=:c"), {"c": customer.customer_id}
+    )
+    await audit(
+        conn, actor_kind="customer", actor_id=str(customer.customer_id), action="minecraft.unlinked"
+    )
+    return {"ok": True}

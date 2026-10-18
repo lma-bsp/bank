@@ -1,0 +1,425 @@
+"""DemocracyCraft Treasury rail: deposits in, payouts out, Minecraft identity links.
+
+Same upstream API and conventions as the Exchange's DC Treasury integration, but this is the
+bank's own client: its own firm account and API token (BANK_DC_*), never the Exchange's.
+
+  * Money is always a decimal string on the wire, never a float.
+  * Deposits come from the page-numbered, newest-first account feed (getTransactions). The feed
+    has no counterparty field, so routing uses the payment memo, then the payer's verified
+    Minecraft UUID (initiatorUuid). Nothing that settled before the rail was enabled is credited.
+  * Payouts go to a player's DC account via transferToPlayer with an idempotency key. A 4xx means
+    the money did not move (safe to reverse); a network error, 5xx or 409 is ambiguous and is
+    held for a person, never auto-refunded.
+"""
+
+import logging
+import random
+import re
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID
+
+import httpx
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app import ratelimit
+from app.config import settings
+from app.services import rails
+from app.services.audit import audit
+from app.services.rails import RailTx, WithdrawResult
+
+log = logging.getLogger("bank.dc")
+PAGE_LIMIT = 100
+MAX_PAGES = 50  # one poll never walks more than this; the next poll resumes from the watermark
+OVERLAP = timedelta(hours=1)  # re-scan a little behind the watermark; deposits dedupe on txnId
+CHALLENGE_TTL = timedelta(minutes=30)
+ACCOUNT_NUMBER = re.compile(r"\b(4\d{9})\b")
+
+# Documented per-minute budgets, kept under the personal-key numbers.
+RATE = {"getTransactions": 50, "getBalance": 100, "getAccountByPlayer": 50, "transferToPlayer": 25}
+PATHS = {
+    "getTransactions": ("GET", "/api/v1/accounts/{accountId}/transactions"),
+    "getBalance": ("GET", "/api/v1/accounts/{accountId}/balance"),
+    "getAccountByPlayer": ("GET", "/api/v1/accounts/by-player"),
+    "transferToPlayer": ("POST", "/api/v1/transfers/to-player"),
+}
+
+
+class DcError(Exception):
+    """code is LOCAL_* for client-side failures, otherwise the upstream's error code."""
+
+    def __init__(self, code: str, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.code, self.message, self.status_code = code, message, status_code
+
+
+def configured() -> bool:
+    return bool(settings.dc_token and settings.dc_account_id)
+
+
+def _payout_creds() -> tuple[str, str]:
+    """Payouts may be funded from a different firm than deposits land in (the Exchange does
+    this). The account and its token must travel together: the wrong key fails as
+    INSUFFICIENT_FUNDS, not as an auth error."""
+    return (
+        settings.dc_payout_token or settings.dc_token,
+        settings.dc_payout_account_id or settings.dc_account_id,
+    )
+
+
+async def call(
+    op: str,
+    *,
+    path_params=None,
+    params=None,
+    body=None,
+    token: str | None = None,
+    idempotency_key: str | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+):
+    token = token or settings.dc_token
+    if not token:
+        raise DcError("LOCAL_NO_TOKEN", "BANK_DC_TOKEN is not set")
+    method, path = PATHS[op]
+    try:
+        ratelimit.hit(f"dc:{op}", limit=RATE[op])
+    except HTTPException as e:
+        raise DcError("LOCAL_RATE_LIMITED", f"client-side rate limit for {op}") from e
+    headers = {"Authorization": f"Bearer {token}"}
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    try:
+        async with httpx.AsyncClient(
+            base_url=settings.dc_base_url, timeout=10, transport=transport
+        ) as http:
+            r = await http.request(
+                method,
+                path.format(**(path_params or {})),
+                headers=headers,
+                params=params,
+                json=body,
+            )
+    except httpx.HTTPError as e:
+        raise DcError("LOCAL_NETWORK_ERROR", f"{type(e).__name__}: {e}") from e
+    if r.status_code >= 400:
+        code, message = "UPSTREAM_ERROR", f"HTTP {r.status_code}"
+        try:
+            j = r.json()
+            code, message = j.get("error") or code, j.get("message") or message
+        except ValueError:
+            pass
+        raise DcError(code, message, r.status_code)
+    try:
+        return r.json()
+    except ValueError:
+        return None
+
+
+def safe_to_reverse(e: DcError) -> bool:
+    """True only when DC definitively refused and no money moved."""
+    if e.code.startswith("LOCAL_"):
+        return e.code != "LOCAL_NETWORK_ERROR"
+    if e.status_code is None or e.status_code == 409:  # 409: maybe an idempotency replay
+        return False
+    return 400 <= e.status_code < 500
+
+
+def dash_uuid(raw: str) -> str:
+    h = raw.replace("-", "").lower()
+    return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}" if len(h) == 32 else raw
+
+
+def undash(raw: str) -> str:
+    return raw.replace("-", "").lower()
+
+
+def parse_ts(v) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return None
+
+
+class DcTreasuryRail:
+    key = "dc_treasury"
+    uses_linked_minecraft = True
+
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None):
+        self._transport = transport
+
+    async def health(self) -> bool:
+        try:
+            await call(
+                "getBalance",
+                path_params={"accountId": settings.dc_account_id},
+                transport=self._transport,
+            )
+            return True
+        except DcError:
+            return False
+
+    async def get_balance(self) -> Decimal:
+        r = await call(
+            "getBalance",
+            path_params={"accountId": settings.dc_account_id},
+            transport=self._transport,
+        )
+        return Decimal(str((r or {})["balance"]))
+
+    async def list_transactions(self, cursor: str | None):
+        """cursor is the ISO time of the last completed walk (the watermark).
+
+        First ever poll: nothing is credited and the watermark is set to now, so enabling the
+        rail can never credit old traffic. BANK_DC_INBOUND_SINCE overrides that on purpose."""
+        started = datetime.now(UTC)
+        since = parse_ts(cursor) or parse_ts(settings.dc_inbound_since)
+        if since is None:
+            return [], started.isoformat()
+        floor = since - OVERLAP
+        out: list[RailTx] = []
+        page = 1
+        while page <= MAX_PAGES:
+            res = await call(
+                "getTransactions",
+                path_params={"accountId": settings.dc_account_id},
+                params={"limit": PAGE_LIMIT, "page": page},
+                transport=self._transport,
+            )
+            items = (res or {}).get("items") or []
+            oldest = None
+            for it in items:
+                settled = parse_ts(it.get("settledAt"))
+                if settled and (oldest is None or settled < oldest):
+                    oldest = settled
+                try:
+                    amount = Decimal(str(it.get("amount")))
+                except Exception:
+                    continue
+                if amount <= 0 or it.get("txnId") is None or (settled and settled < floor):
+                    continue  # outbound, malformed, or older than the watermark
+                memo = str(it.get("memo") or it.get("message") or "")
+                out.append(
+                    RailTx(
+                        external_id=str(it["txnId"]),
+                        amount=amount,
+                        reference=memo or None,
+                        payer=undash(str(it["initiatorUuid"])) if it.get("initiatorUuid") else None,
+                        memo=memo,
+                        raw=it,
+                    )
+                )
+            total_pages = int((res or {}).get("totalPages") or 1)
+            if not items or page >= total_pages or (oldest is not None and oldest < floor):
+                break
+            page += 1
+        else:
+            # Hit the page cap with older history still unread: keep the watermark where it is so
+            # the next poll covers it, and make noise (dedupe makes the re-read harmless).
+            log.error(
+                "dc feed walk hit MAX_PAGES=%s before the watermark; watermark held", MAX_PAGES
+            )
+            return list(reversed(out)), cursor or since.isoformat()
+        return list(reversed(out)), started.isoformat()  # oldest first
+
+    async def route(self, conn: AsyncConnection, tx: RailTx) -> str | None:
+        """Where to credit an inbound payment (an account id), or None to park it.
+
+        1. A payment that exactly matches a pending link challenge links its sender.
+        2. An account number in the memo (people and businesses can be paid in-game).
+        3. The sender's verified Minecraft account, to their checking account."""
+        if tx.payer:
+            await complete_link(
+                conn, amount=tx.amount, payer=tx.payer, txn_id=tx.external_id, memo=tx.memo or ""
+            )
+        for m in ACCOUNT_NUMBER.finditer(tx.memo or ""):
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT account_id FROM accounts WHERE number=:n AND status='active' "
+                        "AND owner_kind IN ('customer','org')"
+                    ),
+                    {"n": m.group(1)},
+                )
+            ).first()
+            if row:
+                return str(row[0])
+        if tx.payer:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT a.account_id FROM minecraft_links l JOIN accounts a "
+                        "ON a.owner_kind='customer' AND a.owner_id = CAST(l.customer_id AS text) "
+                        "WHERE l.mc_uuid=:u AND a.kind='checking' AND a.status='active' "
+                        "ORDER BY a.created_ts LIMIT 1"
+                    ),
+                    {"u": tx.payer},
+                )
+            ).first()
+            if row:
+                return str(row[0])
+        return None
+
+    async def withdraw(self, destination: str, amount: Decimal, idempotency_key: str, note: str):
+        """destination is the customer's verified Minecraft UUID."""
+        token, from_account = _payout_creds()
+        try:
+            player = await call(
+                "getAccountByPlayer",
+                params={"uuid": dash_uuid(destination)},
+                token=token,
+                transport=self._transport,
+            )
+            to_uuid = (player or {}).get("playerUuid") or dash_uuid(destination)
+            res = await call(
+                "transferToPlayer",
+                body={
+                    "fromAccountId": from_account,
+                    "toPlayerUuid": to_uuid,
+                    "amount": str(amount),
+                    "memo": note,
+                },
+                token=token,
+                idempotency_key=idempotency_key,
+                transport=self._transport,
+            )
+        except DcError as e:
+            return WithdrawResult(
+                ok=False, safe_to_reverse=safe_to_reverse(e), error=f"{e.code}: {e.message}"
+            )
+        return WithdrawResult(ok=True, rail_ref=str((res or {}).get("txnId") or ""))
+
+
+def register_if_configured() -> bool:
+    if configured():
+        rails.register(DcTreasuryRail())
+        return True
+    return False
+
+
+# --- Minecraft identity link ---------------------------------------------------------------
+
+
+async def start_link(conn: AsyncConnection, customer) -> dict:
+    """Issue a payment challenge: pay this exact amount in-game to prove the Minecraft account."""
+    if not customer.totp_enabled:
+        raise HTTPException(403, "enable 2FA before linking a Minecraft account")
+    if (
+        await conn.execute(
+            text("SELECT 1 FROM minecraft_links WHERE customer_id=:c"), {"c": customer.customer_id}
+        )
+    ).first():
+        raise HTTPException(409, "already linked; unlink first")
+    await conn.execute(
+        text(
+            "UPDATE minecraft_link_challenges SET status='expired' "
+            "WHERE status='pending' AND expires_ts < now()"
+        )
+    )
+    pending = (
+        await conn.execute(
+            text(
+                "SELECT amount, expires_ts FROM minecraft_link_challenges "
+                "WHERE customer_id=:c AND status='pending'"
+            ),
+            {"c": customer.customer_id},
+        )
+    ).first()
+    if pending:
+        return _challenge(pending[0], pending[1])
+    expires = datetime.now(UTC) + CHALLENGE_TTL
+    for _ in range(25):
+        amount = (Decimal(random.randint(100, 9999)) / 100).quantize(Decimal("0.01"))
+        row = (
+            await conn.execute(
+                text(
+                    "INSERT INTO minecraft_link_challenges (customer_id, amount, expires_ts) "
+                    "VALUES (:c,:a,:e) ON CONFLICT DO NOTHING RETURNING amount"
+                ),
+                {"c": customer.customer_id, "a": amount, "e": expires},
+            )
+        ).first()
+        if row:
+            return _challenge(amount, expires)
+    raise HTTPException(503, "no free challenge amount, try again shortly")
+
+
+def _challenge(amount: Decimal, expires: datetime) -> dict:
+    return {
+        "amount": f"{amount:.2f}",
+        "expires": expires.isoformat(),
+        "pay_to": settings.dc_firm_name or "the bank's DC Treasury firm",
+        "instructions": "Pay exactly this amount from your Minecraft account. The payment is "
+        "credited to your checking account once it is recognised.",
+    }
+
+
+async def complete_link(
+    conn: AsyncConnection, *, amount: Decimal, payer: str, txn_id: str, memo: str
+) -> bool:
+    row = (
+        await conn.execute(
+            text(
+                "SELECT challenge_id, customer_id FROM minecraft_link_challenges "
+                "WHERE status='pending' AND amount=:a AND expires_ts > now() FOR UPDATE"
+            ),
+            {"a": amount.quantize(Decimal("0.01"))},
+        )
+    ).first()
+    if row is None:
+        return False
+    taken = (
+        await conn.execute(text("SELECT 1 FROM minecraft_links WHERE mc_uuid=:u"), {"u": payer})
+    ).first()
+    if taken:  # that Minecraft account already belongs to someone: refuse, do not move it
+        await conn.execute(
+            text(
+                "UPDATE minecraft_link_challenges SET status='conflict', "
+                "matched_txn=:t WHERE challenge_id=:c"
+            ),
+            {"t": txn_id, "c": row[0]},
+        )
+        return False
+    name = None
+    if "->" in memo:  # "Business payment: NAME -> FIRM"
+        name = memo.split("->", 1)[0].split(":")[-1].strip()[:32] or None
+    await conn.execute(
+        text(
+            "INSERT INTO minecraft_links (customer_id, mc_uuid, mc_username, matched_txn) "
+            "VALUES (:c,:u,:n,:t)"
+        ),
+        {"c": row[1], "u": payer, "n": name, "t": txn_id},
+    )
+    await conn.execute(
+        text(
+            "UPDATE minecraft_link_challenges SET status='done', matched_txn=:t "
+            "WHERE challenge_id=:c"
+        ),
+        {"t": txn_id, "c": row[0]},
+    )
+    await audit(
+        conn,
+        actor_kind="system",
+        actor_id=None,
+        action="minecraft.linked",
+        target=str(row[1]),
+        detail={"uuid": payer, "txn": txn_id},
+    )
+    return True
+
+
+async def linked_uuid(conn: AsyncConnection, customer_id: UUID) -> tuple[str, datetime] | None:
+    row = (
+        await conn.execute(
+            text("SELECT mc_uuid, verified_ts FROM minecraft_links WHERE customer_id=:c"),
+            {"c": customer_id},
+        )
+    ).first()
+    return (row[0], row[1]) if row else None
+
+
+def cooldown_remaining(verified: datetime) -> timedelta:
+    ready = verified + timedelta(hours=settings.dc_link_cooldown_hours)
+    return max(ready - datetime.now(UTC), timedelta(0))

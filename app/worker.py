@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy import text
 
 from app import db
-from app.services import cards, jobs, rails, webhooks
+from app.services import cards, dc_treasury, jobs, rails, webhooks
 
 log = logging.getLogger("bank.worker")
 LOCK_ID = 727002
@@ -40,6 +40,8 @@ async def tick() -> None:
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     await db.apply_migrations()
+    if dc_treasury.register_if_configured():
+        log.info("DC Treasury rail enabled")
     async with db.engine.connect() as lock_conn:
         while True:
             got = (

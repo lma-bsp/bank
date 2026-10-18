@@ -9,6 +9,7 @@ from sqlalchemy import text
 from app import auth
 from app.api import accounts, admin, auth_routes, business, cards, lending, merchant, rails_api
 from app.db import SessionLocal, apply_migrations
+from app.services import dc_treasury
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger("bank")
@@ -17,6 +18,7 @@ log = logging.getLogger("bank")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await apply_migrations()
+    dc_treasury.register_if_configured()
     yield
 
 

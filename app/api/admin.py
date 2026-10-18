@@ -469,3 +469,44 @@ async def mock_deposit(
             reference=body.destination,
         )
     }
+
+
+@router.get("/dc/status")
+async def dc_status(
+    _: Customer = Depends(require_admin), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    from app.services import dc_treasury as dc
+
+    if "dc_treasury" not in rails.enabled_rails():
+        return {
+            "enabled": False,
+            "note": "set BANK_DC_TOKEN and BANK_DC_ACCOUNT_ID, then restart api and worker",
+        }
+    rail = rails.get_rail("dc_treasury")
+    out: dict = {"enabled": True, "healthy": await rail.health()}
+    try:
+        out["deposit_account_balance"] = str(await rail.get_balance())
+    except dc.DcError as e:
+        out["deposit_account_balance"] = f"error: {e.code}"
+    out["watermark"] = (
+        await conn.execute(text("SELECT cursor FROM rail_cursors WHERE rail='dc_treasury'"))
+    ).scalar()
+    out["credited_24h"] = str(
+        (
+            await conn.execute(
+                text(
+                    "SELECT COALESCE(SUM(amount),0) FROM rail_transactions WHERE rail='dc_treasury' "
+                    "AND status='credited' AND created_ts > now() - interval '24 hours'"
+                )
+            )
+        ).scalar()
+    )
+    out["unmatched"] = (
+        await conn.execute(
+            text(
+                "SELECT count(*) FROM rail_transactions WHERE rail='dc_treasury' AND status='unmatched'"
+            )
+        )
+    ).scalar()
+    out["links"] = (await conn.execute(text("SELECT count(*) FROM minecraft_links"))).scalar()
+    return out

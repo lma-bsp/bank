@@ -216,11 +216,21 @@ async function businessView() {
 // ------------------------------------------------------------------------------ withdraw
 async function withdrawView() {
   const rails = await api('/api/rails'), wds = await api('/api/withdrawals');
+  const link = await api('/api/minecraft/link').catch(() => ({ linked: false }));
   const rail = h('select', {}, rails.map((r) => h('option', {}, r))), dest = h('input', { placeholder: 'destination' }), amt = h('input', { type: 'number', step: '0.01', placeholder: 'amount' });
   const acct = acctSelect('wacct', (a) => !a.org_name || ['owner', 'admin'].includes(a.role));
+  const linkedRail = () => rail.value === 'dc_treasury';
+  const note = h('div', { class: 'mut' });
+  const sync = () => {
+    dest.style.display = linkedRail() ? 'none' : '';
+    note.textContent = !linkedRail() ? '' : link.linked
+      ? `Pays your verified Minecraft account${link.username ? ' (' + link.username + ')' : ''}.` + (link.payout_ready ? '' : ` New links can be paid out in about ${link.payout_wait_hours}h.`)
+      : 'Link your Minecraft account on the Security tab first. Withdrawals only go to a verified account.';
+  };
+  rail.addEventListener('change', sync); sync();
   return h('div', {},
-    h('div', { class: 'box' }, h('h2', {}, 'Withdraw'), rails.length ? h('div', { class: 'row' }, acct, rail, dest, amt,
-      h('button', { class: 'pri', onclick: () => run(async () => { await api('/api/withdrawals', { body: { account_id: acct.value, rail: rail.value, destination: dest.value, amount: amt.value } }); render(); }, 'Withdrawal started.') }, 'Withdraw'))
+    h('div', { class: 'box' }, h('h2', {}, 'Withdraw'), rails.length ? h('div', {}, h('div', { class: 'row' }, acct, rail, dest, amt,
+      h('button', { class: 'pri', onclick: () => run(async () => { await api('/api/withdrawals', { body: { account_id: acct.value, rail: rail.value, destination: dest.value, amount: amt.value } }); render(); }, 'Withdrawal started.') }, 'Withdraw')), note)
       : h('p', { class: 'mut' }, 'No withdrawal methods are connected yet.')),
     h('div', { class: 'box' }, h('h2', {}, 'Recent withdrawals'), table([{ t: 'When', f: (w) => when(w.created) }, { t: 'Rail', f: (w) => w.rail }, { t: 'To', f: (w) => w.destination }, { t: 'Amount', n: 1, f: (w) => fmt(w.amount) }, { t: 'Status', f: (w) => w.status }], wds)));
 }
@@ -228,6 +238,17 @@ async function withdrawView() {
 // ------------------------------------------------------------------------------ security
 async function securityView() {
   const code = h('input', { placeholder: '6-digit code', maxlength: 6, style: 'width:120px' }); const box = h('div', {});
+  const link = await api('/api/minecraft/link').catch(() => ({ linked: false, enabled: false }));
+  const ucode = h('input', { placeholder: '2FA code', maxlength: 6, style: 'width:100px' });
+  const mc = link.linked
+    ? h('div', {}, h('p', { class: 'good' }, `Linked to ${link.username || link.uuid}.`),
+        h('div', { class: 'row' }, ucode, h('button', { class: 'danger', onclick: () => run(async () => { await api('/api/minecraft/unlink', { body: { code: ucode.value } }); render(); }) }, 'Unlink')))
+    : !link.enabled && link.enabled !== undefined ? h('p', { class: 'mut' }, 'The in-game economy is not connected yet.')
+    : link.pending ? h('div', {}, h('p', {}, `Pay exactly ${link.pending.amount} from your Minecraft account to ${link.pending.pay_to}.`),
+        h('p', { class: 'mut' }, `Expires ${when(link.pending.expires)}. The payment is credited to your checking account. Refresh after paying.`),
+        h('button', { onclick: () => render() }, 'Check again'))
+    : h('div', {}, h('p', { class: 'mut' }, 'Prove which Minecraft account is yours by paying a small exact amount. It is credited to you. Withdrawals only go to this account. Needs 2FA.'),
+        h('button', { class: 'pri', onclick: () => run(async () => { await api('/api/minecraft/link', { body: {} }); render(); }) }, 'Start linking'));
   return h('div', {}, h('div', { class: 'box' }, h('h2', {}, 'Two-factor authentication'),
     me.totp_enabled ? h('p', { class: 'good' }, `On. Payments of ${fmt(cfg.step_up_threshold)} or more to other people ask for a code.`) : h('div', {},
       h('p', {}, `Turn this on to send, schedule or withdraw ${fmt(cfg.step_up_threshold)} or more.`),
@@ -235,18 +256,20 @@ async function securityView() {
         const r = await api('/auth/totp/enroll', { body: {} });
         box.replaceChildren(h('p', {}, 'Add this secret to an authenticator app (Google Authenticator, 1Password, Authy…):'), h('pre', {}, r.secret), h('div', { class: 'row' }, code,
           h('button', { class: 'pri', onclick: () => run(async () => { await api('/auth/totp/confirm', { body: { code: code.value } }); me = await api('/auth/me'); render(); }, 'Two-factor is on.') }, 'Confirm')));
-      }) }, 'Set up'), box)));
+      }) }, 'Set up'), box)),
+    h('div', { class: 'box' }, h('h2', {}, 'Minecraft account'), mc));
 }
 
 // ------------------------------------------------------------------------------ admin
 async function adminView() {
   const [s, loans, held, unm, custs, audit] = await Promise.all([api('/admin/summary'), api('/admin/loans'), api('/admin/withdrawals'), api('/admin/deposits/unmatched'), api('/admin/customers'), api('/admin/audit?limit=30')]);
+  const dcs = await api('/admin/dc/status').catch(() => ({ enabled: false }));
   const dd = h('input', { placeholder: '@handle or number' }), da = h('input', { type: 'number', placeholder: 'amount' });
   const rc = h('input', { placeholder: 'rail client id (e.g. exchange)' }), rw = h('input', { placeholder: 'webhook url (https)' }), out = h('div', {});
   const row = (...c) => h('div', { class: 'row' }, ...c);
   return h('div', {},
     h('div', { class: 'box' }, h('h2', {}, 'Health'), table([{ t: 'Metric', f: (r) => r[0] }, { t: 'Value', n: 1, f: (r) => r[1], cls: (r) => (r[0] === 'ledger drift' && Number(r[1]) ? 'neg' : '') }],
-      [['customer balances', fmt(s.customer_balances)], ['loans outstanding', fmt(s.loans_outstanding)], ['net deposited via rails', fmt(s.net_deposited)], ['pending loans', s.pending_loans], ['held withdrawals', s.held_withdrawals], ['unmatched deposits', s.unmatched_deposits], ['ledger drift', s.drift]])),
+      [['customer balances', fmt(s.customer_balances)], ['loans outstanding', fmt(s.loans_outstanding)], ['net deposited via rails', fmt(s.net_deposited)], ['pending loans', s.pending_loans], ['held withdrawals', s.held_withdrawals], ['unmatched deposits', s.unmatched_deposits], ['ledger drift', s.drift], ['DC Treasury', dcs.enabled ? (dcs.healthy ? `ok · balance ${dcs.deposit_account_balance} · ${dcs.links} linked · ${dcs.unmatched} unmatched` : 'UNHEALTHY') : 'not connected']])),
     h('div', { class: 'box' }, h('h2', {}, 'Loan applications'), table([{ t: 'Who', f: (l) => '@' + l.customer }, { t: 'Product', f: (l) => l.product }, { t: 'Amount', n: 1, f: (l) => fmt(l.principal) }, { t: 'Score', n: 1, f: (l) => l.score },
       { t: '', f: (l) => row(h('button', { class: 'pri', onclick: () => run(async () => { await api(`/admin/loans/${l.loan_id}/approve`, { body: {} }); render(); }) }, 'approve'), h('button', { onclick: () => run(async () => { await api(`/admin/loans/${l.loan_id}/reject`, { body: {} }); render(); }) }, 'reject')) }], loans)),
     h('div', { class: 'box' }, h('h2', {}, 'Held withdrawals (outcome unknown, check the rail first)'), table([{ t: 'Amount', n: 1, f: (w) => fmt(w.amount) }, { t: 'To', f: (w) => w.destination }, { t: 'Error', f: (w) => w.error || '' },
