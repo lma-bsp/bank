@@ -78,20 +78,46 @@ reference convention, and a deposit poller like the Meridian one). That is not b
 
 ## DC Treasury (the in-game economy)
 
-Same upstream API and conventions as the Exchange's integration, but the bank has its own client
-(`app/services/dc_treasury.py`) and **its own DC firm account and API token**. Do not point it at
-the Exchange's firm: both services would see each other's deposits, and the bank would park or
-mis-credit the Exchange's traffic.
+Same upstream API and conventions as the Exchange's integration, with its own client
+(`app/services/dc_treasury.py`) reading `BANK_DC_*`.
 
-Enable it by setting these in `.env`, then `docker compose up -d` (api and worker both read them):
+### Sharing the Exchange's firm: what was decided and what protects it
+
+The Exchange's tokens are being reused. Which one matters:
+
+* **Do not use the Exchange's deposit firm (TSEInvestmentBank, account 103837).** The Exchange
+  credits any payment there from a payer it recognises, so a payment meant for the bank would be
+  credited by both systems and real money would be created.
+* **Use the payout firm instead (TSEGovtBank, account 112277, the `TSEGOVTBANK_API` token).** The
+  Exchange only reads it for reserve movements, so a bank deposit is not double credited. The
+  bank both receives deposits in it and pays withdrawals from it.
+
+Because those funds belong to the Exchange's reserves, the bank enforces these in code:
+
+* **Withdrawals are backed.** A withdrawal over this rail can never exceed what was credited
+  through it minus what was already withdrawn (`rails.rail_backing`). Loans, interest and test
+  deposits create bank balances that cannot be cashed out of the shared pool.
+* **The rail refuses to start while `BANK_DEV_LOGIN` is on** (prototype login lets anyone who
+  reaches the site sign in as any user, admin included). Override only with
+  `BANK_DC_ALLOW_WITH_DEV_LOGIN=true`, which you should not do.
+* **Foreign traffic is skipped:** payments whose memo starts with `BANK_DC_IGNORE_MEMO_PREFIXES`
+  (default `Auto-sweep`, the Exchange's own sweeps) or come from `BANK_DC_IGNORE_PAYERS` are never
+  credited, parked or used for linking.
+* **Big deposits are parked:** anything over `BANK_DC_AUTOCREDIT_MAX` (default 10000) is never
+  auto-credited; an admin has to assign it. This keeps the Exchange's reserve movements out.
+* A rotated token on the Exchange side invalidates the copy in the bank's `.env`. Update it and
+  restart if DC calls start failing with 401.
+
+### Turning it on
+
+Preconditions: real login is configured and `BANK_DEV_LOGIN` is off. Then set in `.env` and run
+`docker compose up -d` (api and worker both read them):
 
 ```
-BANK_DC_TOKEN=<JWT for the bank's firm>
-BANK_DC_ACCOUNT_ID=<account id that receives deposits>
-BANK_DC_FIRM_NAME=<firm name customers pay, shown in the link instructions>
-# optional, if payouts come from a different firm than deposits land in (as on the Exchange):
-BANK_DC_PAYOUT_TOKEN=
-BANK_DC_PAYOUT_ACCOUNT_ID=
+BANK_DC_TOKEN=<TSEGOVTBANK_API token>
+BANK_DC_ACCOUNT_ID=112277
+BANK_DC_FIRM_NAME=TSEGovtBank
+# optional: BANK_DC_IGNORE_PAYERS=<uuid,uuid>  BANK_DC_AUTOCREDIT_MAX=10000
 # optional: BANK_DC_INBOUND_SINCE=<ISO time>  BANK_DC_LINK_COOLDOWN_HOURS=24
 ```
 

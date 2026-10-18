@@ -87,6 +87,9 @@ def fake(monkeypatch):
 async def clean_cursor(engine):
     async with engine.begin() as c:
         await c.execute(text("DELETE FROM rail_cursors WHERE rail='dc_treasury'"))
+        # backing is a global pool, so each test starts from an empty one (test database only)
+        await c.execute(text("DELETE FROM rail_transactions WHERE rail='dc_treasury'"))
+        await c.execute(text("DELETE FROM withdrawals WHERE rail='dc_treasury'"))
 
 
 async def poll():
@@ -247,7 +250,8 @@ async def linked_client(new_client, fake, fund, amount=200):
     mc = uuid32()
     fake.add((await c.post("/api/minecraft/link")).json()["amount"], uuid=mc)
     await poll()
-    await fund(c, amount)
+    fake.add(str(amount), uuid=mc)  # a real inbound DC payment: this is what backs withdrawals
+    await poll()
     c.mc = mc
     c.base = Decimal(await c.balance(c.checking))  # includes the credited link payment
     return c
@@ -361,3 +365,101 @@ async def test_admin_status_and_disabled_state(admin, fake, monkeypatch):
     rails._REGISTRY.pop("dc_treasury")
     assert (await admin.get("/admin/dc/status")).json()["enabled"] is False
     rails.register(fake.rail)
+
+
+async def test_foreign_traffic_is_ignored_entirely(new_client, fake, engine):
+    c = await linked_client(new_client, fake, None, amount=1)
+    before = Decimal(await c.balance(c.checking))
+    sweep = fake.add("5000", memo="Auto-sweep deposit txn 123456", uuid=c.mc)
+    assert await poll() == 0
+    assert Decimal(await c.balance(c.checking)) == before
+    async with engine.connect() as conn:  # not credited and not even parked
+        assert (
+            await conn.execute(
+                text("SELECT count(*) FROM rail_transactions WHERE external_id=:e"),
+                {"e": str(sweep)},
+            )
+        ).scalar_one() == 0
+
+
+async def test_ignored_payers_are_never_credited(new_client, fake, monkeypatch):
+    c = await linked_client(new_client, fake, None, amount=1)
+    monkeypatch.setattr(settings, "dc_ignore_payers", dc.dash_uuid(c.mc))
+    before = Decimal(await c.balance(c.checking))
+    fake.add("20", uuid=c.mc)
+    assert await poll() == 0 and Decimal(await c.balance(c.checking)) == before
+
+
+async def test_over_cap_deposit_is_parked_not_credited_or_linked(
+    new_client, fake, engine, monkeypatch
+):
+    monkeypatch.setattr(settings, "dc_autocredit_max", "100")
+    c = await new_client("cap")
+    await enroll_2fa(c)
+    await poll()
+    mc = uuid32()
+    ch = (await c.post("/api/minecraft/link")).json()
+    big = fake.add("500", uuid=mc, memo=c.accounts["checking"]["number"])
+    assert await poll() == 0
+    assert await c.balance(c.checking) == "0"
+    async with engine.connect() as conn:
+        assert (
+            await conn.execute(
+                text("SELECT status FROM rail_transactions WHERE external_id=:e"), {"e": str(big)}
+            )
+        ).scalar_one() == "unmatched"
+    assert (await c.get("/api/minecraft/link")).json()["linked"] is False
+    assert Decimal(ch["amount"]) < 100
+
+
+async def test_withdrawals_are_limited_to_what_the_rail_took_in(new_client, fake, fund, engine):
+    c = await linked_client(
+        new_client, fake, None, amount=100
+    )  # 100 really came in (+ link payment)
+    async with engine.connect() as conn:
+        back = await rails.rail_backing(conn, "dc_treasury")
+    assert 100 < back < 200
+    await fund(c, 5000)  # 5000 of mock money: spendable inside the bank, not cash-out-able
+    body = {"account_id": c.checking, "rail": "dc_treasury", "destination": ""}
+    over = await c.post("/api/withdrawals", json={**body, "amount": str(back + 1)})
+    assert over.status_code == 409 and "limited" in over.text
+    ok = await c.post("/api/withdrawals", json={**body, "amount": "60"})
+    assert ok.status_code == 200
+    second = await c.post("/api/withdrawals", json={**body, "amount": str(back - 60 + 1)})
+    assert second.status_code == 409  # the 60 already counts against the pool
+    await rails.process_withdrawals()
+    assert [p["amount"] for p in fake.payouts] == ["60.0000"]
+
+
+async def test_backing_check_runs_even_when_two_factor_is_satisfied(new_client, fake, fund, engine):
+    from app.db import engine as eng
+
+    c = await linked_client(new_client, fake, None, amount=50)
+    await fund(c, 5000)
+    async with eng.begin() as conn:
+        back = await rails.rail_backing(conn, "dc_treasury")
+    assert back >= 50
+    with pytest.raises(Exception, match="temporarily limited"):
+        async with eng.begin() as conn:
+            await rails.execute_withdrawal(
+                conn,
+                __import__("uuid").UUID(c.me["customer_id"]),
+                {
+                    "account_id": c.checking,
+                    "rail": "dc_treasury",
+                    "destination": c.mc,
+                    "amount": str(back + 1),
+                },
+            )
+
+
+def test_dc_refuses_to_enable_behind_the_prototype_login(monkeypatch):
+    monkeypatch.setattr(settings, "dc_token", "t")
+    monkeypatch.setattr(settings, "dc_account_id", "1")
+    monkeypatch.setattr(settings, "dev_login", True)
+    monkeypatch.setattr(settings, "dc_allow_with_dev_login", False)
+    rails._REGISTRY.pop("dc_treasury", None)
+    assert dc.register_if_configured() is False and "dc_treasury" not in rails._REGISTRY
+    monkeypatch.setattr(settings, "dev_login", False)
+    assert dc.register_if_configured() is True and "dc_treasury" in rails._REGISTRY
+    rails._REGISTRY.pop("dc_treasury", None)

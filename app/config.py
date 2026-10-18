@@ -28,7 +28,14 @@ class Settings(BaseSettings):
     dc_inbound_since: str = (
         ""  # ISO time; default = first poll after enabling (never credit history)
     )
-    dc_link_cooldown_hours: int = 24  # a freshly linked Minecraft account cannot be paid out to yet
+    dc_link_cooldown_hours: int = 24
+    # Safeguards for sharing a firm with another service (the Exchange):
+    dc_ignore_memo_prefixes: str = "Auto-sweep"  # comma separated; those payments are not ours
+    dc_ignore_payers: str = ""  # comma separated Minecraft UUIDs whose payments are never credited
+    dc_autocredit_max: str = (
+        "10000"  # larger inbound payments are parked for a person, never auto-credited
+    )
+    dc_allow_with_dev_login: bool = False  # refuse to move real money behind the prototype login  # a freshly linked Minecraft account cannot be paid out to yet
     allow_private_webhooks: bool = False  # tests only
     trusted_proxies: str = "127.0.0.0/8,172.16.0.0/12"
 

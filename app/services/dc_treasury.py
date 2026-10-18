@@ -126,6 +126,16 @@ def safe_to_reverse(e: DcError) -> bool:
     return 400 <= e.status_code < 500
 
 
+def _foreign(memo: str, payer: str | None) -> bool:
+    """Traffic that belongs to another service sharing this firm (the Exchange's own sweeps and
+    reserve movements). Skipped entirely: never credited, never used to link an account."""
+    prefixes = [p.strip().lower() for p in settings.dc_ignore_memo_prefixes.split(",") if p.strip()]
+    if any(memo.lower().startswith(p) for p in prefixes):
+        return True
+    ignored = {undash(p) for p in settings.dc_ignore_payers.split(",") if p.strip()}
+    return bool(payer and payer in ignored)
+
+
 def dash_uuid(raw: str) -> str:
     h = raw.replace("-", "").lower()
     return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}" if len(h) == 32 else raw
@@ -146,6 +156,7 @@ def parse_ts(v) -> datetime | None:
 class DcTreasuryRail:
     key = "dc_treasury"
     uses_linked_minecraft = True
+    requires_backing = True  # withdrawals are limited to what came in through this rail
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None):
         self._transport = transport
@@ -201,12 +212,15 @@ class DcTreasuryRail:
                 if amount <= 0 or it.get("txnId") is None or (settled and settled < floor):
                     continue  # outbound, malformed, or older than the watermark
                 memo = str(it.get("memo") or it.get("message") or "")
+                payer = undash(str(it["initiatorUuid"])) if it.get("initiatorUuid") else None
+                if _foreign(memo, payer):
+                    continue  # another service's traffic on this firm: not ours to credit
                 out.append(
                     RailTx(
                         external_id=str(it["txnId"]),
                         amount=amount,
                         reference=memo or None,
-                        payer=undash(str(it["initiatorUuid"])) if it.get("initiatorUuid") else None,
+                        payer=payer,
                         memo=memo,
                         raw=it,
                     )
@@ -230,6 +244,11 @@ class DcTreasuryRail:
         1. A payment that exactly matches a pending link challenge links its sender.
         2. An account number in the memo (people and businesses can be paid in-game).
         3. The sender's verified Minecraft account, to their checking account."""
+        if tx.amount > Decimal(settings.dc_autocredit_max):
+            log.warning(
+                "dc deposit %s of %s is over the auto-credit cap: parked", tx.external_id, tx.amount
+            )
+            return None
         if tx.payer:
             await complete_link(
                 conn, amount=tx.amount, payer=tx.payer, txn_id=tx.external_id, memo=tx.memo or ""
@@ -293,10 +312,15 @@ class DcTreasuryRail:
 
 
 def register_if_configured() -> bool:
-    if configured():
-        rails.register(DcTreasuryRail())
-        return True
-    return False
+    if not configured():
+        return False
+    if settings.dev_login and not settings.dc_allow_with_dev_login:
+        # Prototype login lets anyone who reaches the site sign in as anyone, admin included.
+        # Real money must not sit behind that.
+        log.error("BANK_DC_* is set but BANK_DEV_LOGIN is on: DC Treasury stays DISABLED")
+        return False
+    rails.register(DcTreasuryRail())
+    return True
 
 
 # --- Minecraft identity link ---------------------------------------------------------------

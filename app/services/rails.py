@@ -246,6 +246,17 @@ async def execute_withdrawal(conn: AsyncConnection, customer_id: UUID, p: dict) 
     ).scalar()
     if limit is not None and await accts.spent_today(conn, account_id) + amount > limit:
         raise HTTPException(429, "daily outgoing limit reached")
+    if getattr(get_rail(p["rail"]), "requires_backing", False):
+        # Real money leaves only up to what real money brought in through this rail. Balances
+        # created inside the bank (loans, interest, test deposits) cannot be cashed out of a
+        # pool that belongs to someone else.
+        await conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"backing:{p['rail']}"}
+        )
+        if amount > await rail_backing(conn, p["rail"]):
+            raise HTTPException(
+                409, "this withdrawal method is temporarily limited, contact support"
+            )
     sink = await accts.system_account(conn, "clearing_outbound")
     try:
         jid, _ = await post_journal(
@@ -283,6 +294,28 @@ async def execute_withdrawal(conn: AsyncConnection, customer_id: UUID, p: dict) 
         detail={"amount": str(amount), "rail": p["rail"]},
     )
     return {"withdrawal_id": str(wid), "status": "processing"}
+
+
+async def rail_backing(conn: AsyncConnection, rail: str) -> Decimal:
+    """Credited inbound minus withdrawals that have not failed, for one rail."""
+    inbound = (
+        await conn.execute(
+            text(
+                "SELECT COALESCE(SUM(amount),0) FROM rail_transactions WHERE rail=:r "
+                "AND direction='in' AND status='credited'"
+            ),
+            {"r": rail},
+        )
+    ).scalar_one()
+    out = (
+        await conn.execute(
+            text(
+                "SELECT COALESCE(SUM(amount),0) FROM withdrawals WHERE rail=:r AND status <> 'failed'"
+            ),
+            {"r": rail},
+        )
+    ).scalar_one()
+    return inbound - out
 
 
 async def process_withdrawals(limit: int = 20) -> int:
