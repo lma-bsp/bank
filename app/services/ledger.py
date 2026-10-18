@@ -30,6 +30,7 @@ async def post_journal(
     legs: list[Leg],
     memo: str | None = None,
     reverses: UUID | None = None,
+    allow_overdraw: bool = False,
 ) -> tuple[UUID, bool]:
     """Post a balanced journal atomically (savepoint), so a rejected journal leaves no trace
     even if the caller catches the error and commits.
@@ -45,6 +46,7 @@ async def post_journal(
             legs=legs,
             memo=memo,
             reverses=reverses,
+            allow_overdraw=allow_overdraw,
         )
 
 
@@ -56,6 +58,7 @@ async def _post_journal(
     legs: list[Leg],
     memo: str | None = None,
     reverses: UUID | None = None,
+    allow_overdraw: bool = False,
 ) -> tuple[UUID, bool]:
     if len(legs) < 2:
         raise LedgerError("a journal needs at least two legs")
@@ -100,7 +103,7 @@ async def _post_journal(
         bal = (
             await conn.execute(
                 text(
-                    "SELECT b.balance - b.held, a.allow_negative, a.status "
+                    "SELECT b.balance - b.held + a.overdraft_limit, a.allow_negative, a.status "
                     "FROM account_balances b JOIN accounts a USING (account_id) "
                     "WHERE b.account_id = :a FOR UPDATE OF b"
                 ),
@@ -110,7 +113,12 @@ async def _post_journal(
         available, allow_negative, status = bal
         if status != "active":
             raise LedgerError(f"account {account_id} is {status}")
-        if net[account_id] < 0 and not allow_negative and available + net[account_id] < 0:
+        if (
+            net[account_id] < 0
+            and not allow_negative
+            and not allow_overdraw
+            and available + net[account_id] < 0
+        ):
             raise InsufficientFunds(f"account {account_id} would overdraw")
         await conn.execute(
             text(
@@ -162,3 +170,30 @@ async def reconcile(conn: AsyncConnection) -> list[tuple[UUID, Decimal, Decimal]
         )
     ).all()
     return [(r[0], r[1], r[2]) for r in rows]
+
+
+async def place_hold(conn: AsyncConnection, account_id: UUID, amount: Decimal) -> None:
+    """Reserve funds (card authorization). Fails if the available balance cannot cover it."""
+    row = (
+        await conn.execute(
+            text(
+                "SELECT b.balance - b.held + a.overdraft_limit, a.allow_negative "
+                "FROM account_balances b JOIN accounts a USING (account_id) "
+                "WHERE b.account_id = :a FOR UPDATE OF b"
+            ),
+            {"a": account_id},
+        )
+    ).first()
+    if row is None or (not row[1] and row[0] < amount):
+        raise InsufficientFunds(f"account {account_id} cannot cover hold")
+    await conn.execute(
+        text("UPDATE account_balances SET held = held + :d WHERE account_id = :a"),
+        {"d": amount, "a": account_id},
+    )
+
+
+async def release_hold(conn: AsyncConnection, account_id: UUID, amount: Decimal) -> None:
+    await conn.execute(
+        text("UPDATE account_balances SET held = GREATEST(held - :d, 0) WHERE account_id = :a"),
+        {"d": amount, "a": account_id},
+    )

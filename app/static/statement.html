@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Statement</title><link rel="stylesheet" href="/static/app.css"></head><body><div class="wrap" id="root"></div>
+<script type="module">import { h, $, fmt, api, when } from '/static/lib.js';
+const token = location.pathname.split('/').pop(); const root = $('#root');
+let s; try { s = await api('/api/statements/' + token); } catch (e) { root.replaceChildren(h('h1', {}, 'Statement not found')); throw e; }
+let run = Number(s.opening);
+const rows = s.lines.map(l => { run += Number(l.amount); return [when(l.ts), l.kind, l.memo || '', Number(l.amount), run]; });
+root.replaceChildren(h('h1', {}, 'Statement ' + s.period_start + ' to ' + s.period_end), h('div', { class: 'mut' }, s.kind + ' account ' + s.account),
+  h('div', { class: 'box' }, h('div', {}, 'Opening balance ', h('b', {}, fmt(s.opening))), h('div', {}, 'Closing balance ', h('b', {}, fmt(s.closing)))),
+  h('table', {}, h('thead', {}, h('tr', {}, ['When','Type','Memo','Amount','Balance'].map((t, k) => h('th', { class: k > 2 ? 'n' : '' }, t)))),
+    h('tbody', {}, rows.length ? rows.map(r => h('tr', {}, r.map((c, k) => h('td', { class: k > 2 ? 'n' : '' }, k > 2 ? fmt(c) : c)))) : h('tr', {}, h('td', { colspan: 5, class: 'mut' }, 'No activity this month.')))));</script></body></html>

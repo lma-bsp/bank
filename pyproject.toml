@@ -4,6 +4,7 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM"]
+ignore = ["B008", "E501"]  # FastAPI Depends defaults; long SQL strings
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

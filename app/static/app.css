@@ -1,0 +1,22 @@
+:root{--bg:#fff;--fg:#1c1c1e;--mut:#6b6b70;--line:#d5d5da;--acc:#1f4fd8;--bad:#b3261e;--ok:#1a7f37;--card:#f6f6f8}
+@media (prefers-color-scheme:dark){:root{--bg:#141416;--fg:#ececf0;--mut:#9a9aa3;--line:#33333a;--acc:#6b93ff;--bad:#ff7b72;--ok:#56d364;--card:#1c1c20}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+.wrap{max-width:900px;margin:0 auto;padding:12px 16px 60px}
+h1{font-size:20px;margin:8px 0} h2{font-size:13px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+nav{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:8px 0 14px}
+nav button{border:0;border-bottom:2px solid transparent;background:none;color:var(--mut);padding:8px 10px}
+nav button.on{color:var(--fg);border-color:var(--acc)}
+.box{border:1px solid var(--line);background:var(--card);padding:12px;margin:10px 0;border-radius:6px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+input,select,button,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);padding:6px 8px;border-radius:4px;max-width:100%}
+button{cursor:pointer} button:hover{border-color:var(--acc)} button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+button.danger{color:var(--bad)}
+.acct{display:flex;justify-content:space-between;gap:8px;border:1px solid var(--line);background:var(--bg);padding:10px;margin:6px 0;cursor:pointer;border-radius:4px}
+.acct.sel{border-color:var(--acc)} .num{font-variant-numeric:tabular-nums;font-weight:600}
+table{width:100%;border-collapse:collapse} td,th{border-bottom:1px solid var(--line);padding:5px;text-align:left;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums} .neg{color:var(--bad)} .pos{color:var(--ok)}
+.mut{color:var(--mut)} .err{color:var(--bad);min-height:1.3em} .good{color:var(--ok)}
+.pill{font-size:12px;border:1px solid var(--line);border-radius:10px;padding:1px 8px;color:var(--mut)}
+code,pre{font:13px ui-monospace,monospace;background:var(--bg);padding:2px 4px;border-radius:3px;word-break:break-all}
+pre{padding:8px;overflow:auto;white-space:pre-wrap}
