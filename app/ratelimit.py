@@ -16,5 +16,7 @@ def hit(key: str, *, limit: int, per: float = 60.0) -> None:
     if tokens < 1:
         raise HTTPException(429, "rate limited")
     _buckets[key] = (tokens - 1, now)
-    if len(_buckets) > 50_000:  # crude bound on memory
-        _buckets.clear()
+    if len(_buckets) > 50_000:  # bound memory by dropping the longest-idle fifth
+        # (not clear(): flooding the table with throwaway keys must not reset live limits)
+        for k in sorted(_buckets, key=lambda k: _buckets[k][1])[: len(_buckets) // 5]:
+            del _buckets[k]

@@ -193,6 +193,47 @@ async def pay_with_account(
     customer: Customer = Depends(current_customer),
     conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
+    from fastapi.responses import JSONResponse
+
+    from app.config import settings
+    from app.services import accounts as accts
+
+    # Same rule as a direct payment of this size: the checkout is somebody else's account.
+    amt = (
+        await conn.execute(
+            text("SELECT amount FROM checkouts WHERE token=:t AND status='open'"), {"t": token}
+        )
+    ).scalar()
+    if amt is not None:
+        await accts.require(conn, customer.customer_id, body.from_account, "pay")
+        held = await biz.maybe_queue_for_approval(
+            conn,
+            customer=customer,
+            from_account=body.from_account,
+            amount=amt,
+            kind="checkout",
+            payload={
+                "token": token,
+                "from": str(body.from_account),
+                "amount": str(amt),
+                "idem": f"checkout:{token}:{body.from_account}",
+            },
+        )
+        if held:
+            return JSONResponse(
+                {"status": "pending_approval", "action_id": str(held)}, status_code=202
+            )
+    if amt is not None and accts.needs_step_up(amt):
+        cid = await accts.start_step_up(
+            conn,
+            customer,
+            "checkout",
+            {"token": token, "from": str(body.from_account)},
+            f"a checkout payment of {amt} {settings.currency}",
+        )
+        return JSONResponse(
+            {"status": "step_up_required", "challenge_id": str(cid)}, status_code=202
+        )
     return await svc.pay_checkout_with_account(conn, customer, token, body.from_account)
 
 

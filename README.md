@@ -5,7 +5,7 @@ ledger, worker and deploy. It shares nothing at runtime with the Exchange; the o
 signed partner API in `app/api/rails_api.py` (`/rail/v1/*`), which the Exchange's `BankAdapter`
 calls.
 
-Live at https://bank.installe.us (behind nginx basic auth while login is still the prototype).
+Live at https://bank.installe.us. Login is Discord OAuth plus a 2FA code; nginx only terminates TLS.
 
 ## Layout
 
@@ -38,6 +38,12 @@ BANK_DATABASE_URL=postgresql+asyncpg://USER:PW@HOST:PORT/bank_test pytest -q
 Config is in `.env` (never committed). Key settings: `BANK_DEV_LOGIN` (prototype login, turn off
 in production), `BANK_DISCORD_*` + `BANK_ADMIN_DISCORD_IDS` (real login, below),
 `BANK_STEP_UP_THRESHOLD` (default 500).
+
+Nginx on the host (`/etc/nginx/sites-enabled/bank-tls.conf`) only terminates TLS and proxies;
+there is no basic auth any more. It serves the styled HTTP error pages itself, so they also show
+while the app is down: edit `scripts/build_err_pages.py`, run it, then
+`sudo cp err_html/*.html /var/www/bank-err/`. JSON routes (`/api`, `/admin`, `/auth`, `/rail`,
+`/merchant`) are not intercepted, so the frontend and partners still get the app's error bodies.
 
 ## Login and 2FA (same as the Exchange)
 
@@ -134,8 +140,6 @@ Because those funds belong to the Exchange's reserves, the bank enforces these i
 * **Foreign traffic is skipped:** payments whose memo starts with `BANK_DC_IGNORE_MEMO_PREFIXES`
   (default `Auto-sweep`, the Exchange's own sweeps) or come from `BANK_DC_IGNORE_PAYERS` are never
   credited, parked or used for linking.
-* **Big deposits are parked:** anything over `BANK_DC_AUTOCREDIT_MAX` (default 10000) is never
-  auto-credited; an admin has to assign it. This keeps the Exchange's reserve movements out.
 * A rotated token on the Exchange side invalidates the copy in the bank's `.env`. Update it and
   restart if DC calls start failing with 401.
 
@@ -149,7 +153,7 @@ BANK_DC_TOKEN=<TSEGOVTBANK_API token>
 BANK_DC_ACCOUNT_ID=112277
 BANK_DC_FIRM_NAME=TSEGovtBank
 # optional: BANK_DC_IGNORE_PAYERS=<uuid,uuid>  BANK_DC_AUTOCREDIT_MAX=10000
-# optional: BANK_DC_INBOUND_SINCE=<ISO time>  BANK_DC_LINK_COOLDOWN_HOURS=24
+# optional: BANK_DC_INBOUND_SINCE=<ISO time>
 ```
 
 * **Deposits:** the worker polls the account feed every 20s (page-numbered, newest first, deduped
@@ -162,12 +166,48 @@ BANK_DC_FIRM_NAME=TSEGovtBank
   amount from their Minecraft account, and the poller links the sender. That payment is credited to
   them. One Minecraft account can belong to one customer. Unlinking needs a 2FA code.
 * **Withdrawals:** only to the verified Minecraft account (the client cannot choose a
-  destination), and a freshly linked account has a 24h cool-down. A 4xx from DC reverses the
+  destination); it can be paid out as soon as it is linked. A 4xx from DC reverses the
   withdrawal; a timeout, 5xx or 409 is `held` for an admin, because the money may have moved.
 * **Check it:** Admin -> Health shows balance, linked count and unmatched count, and
   `GET /admin/dc/status` returns the same.
 * Token rotation is not automated (the Exchange stores rotated tokens in its DB). If the token is
   rotated, update `.env` and restart.
+
+### Balance notes (balances recorded in DC's own history)
+
+With `BANK_NOTE_KEY` set, the memo of every payout to a player is an encrypted snapshot of every
+account that player can use (own and business: number and balance), taken in the same transaction
+as the debit. DC's payout history then records what the bank said each player held, which makes it
+usable for disaster recovery, disputes and reconciliation. The code is in `app/notecodec.py`
+(format, stdlib only, also the decoder script) and `app/services/notes.py`.
+
+* **Turn on:** `python app/notecodec.py new-key` -> `BANK_NOTE_KEY=<it>` in `.env`, then
+  restart. **Back the key up apart from the database backups**: without it no note can be read,
+  and anyone who has it can read every note.
+* **Weekly:** set on Admin -> Weekly balance note (on/off, weekday, hour UTC; off until an admin
+  turns it on). Once per ISO week, as soon as that time has passed, each linked player whose own
+  accounts hold more than 0 gets one 0.01 payout from checking carrying a fresh note. This is
+  separate from withdrawals, which carry their own note. The player pays it, it is
+  counted against the backing pool, and it is skipped if they can't cover it. Payouts our own
+  rate limit holds back stay queued and go out on later ticks.
+* **Too long:** a note that doesn't fit `BANK_DC_MEMO_MAX` characters (default 120, which is a
+  guess: confirm DC's real limit with one live payout) goes out over extra 0.01 payouts, one per
+  part, paid by the player. Each has its own journal, so a failed part reverses alone. Up to 3
+  accounts fit two parts at 120.
+* **Players** read their own notes on Security -> Bank notes (paste the memo). Only notes
+  addressed to their linked Minecraft account open.
+* **Reconciliation:** a daily job reads the payout account's outgoing history, decodes the notes
+  and compares each balance with the ledger as of the note's time. Mismatches are audited
+  (`note.mismatch`), stored in `note_checks` and shown on Admin -> Health. A mismatch can also be
+  a race (another transaction that started earlier committing to the same account after the
+  snapshot), so look at `note_checks.detail` before acting.
+* **Recovery** (only DC's history and the key are needed):
+  ```
+  docker compose exec api python -m app.cli notes-export /tmp/feed.json   # or any machine with the DC token
+  ./app/notecodec.py recover --key "$BANK_NOTE_KEY" feed.json   # latest balance per account number
+  ./app/notecodec.py decode  --key "$BANK_NOTE_KEY" <memo> [<memo> ...]  # one note
+  ```
+  The export walks at most 5,000 payouts (50 pages); older notes need the raw API.
 
 ## Not built yet
 
@@ -176,3 +216,40 @@ BANK_DC_FIRM_NAME=TSEGovtBank
 * Per-IP limits only throttle the public card endpoint; all other limits are per account or key.
 * The Exchange side still needs a user-facing flow (a "link bank account" field, the deposit
   reference convention and a deposit poller like the Meridian one).
+
+## Security controls (review of 2026-10-19)
+
+* **Every outflow has the same gates.** Transfers, withdrawals, checkout and invoice payments,
+  account closes and scheduled payments all step up (a DM'd code) at or above
+  `BANK_STEP_UP_THRESHOLD` when the money goes to someone else, and all of them queue for a second
+  member when they leave an org account at or above its approval threshold. Only the org owner
+  can change that threshold. New outflow paths must call `business.maybe_queue_for_approval` and
+  `accounts.needs_step_up`.
+* **Admin actions that move money or access are confirmed too.** Reversing a journal, resolving a
+  held withdrawal or an unmatched deposit, freezing a customer or account, changing limits,
+  approving or writing off a loan and creating a partner client return 202 with `retry: true`;
+  the client repeats the same request with `X-Step-Up-Challenge` / `X-Step-Up-Code`. The code is
+  bound to that exact method, path and body (`accounts.admin_step_up`). System and loan accounts
+  cannot be frozen or paid.
+* **Codes are budgeted.** Three per purpose per ten minutes, counting fresh challenges, not only
+  resends.
+* **A journal reverses once.** `reverse_journal` refuses a second reversal under another key.
+* **Daily limits are checked after posting, under the balance row lock**, so concurrent requests
+  cannot both slip under them.
+* **Cards:** numbers and CVVs are stored only as HMACs keyed by `BANK_CARD_KEY` (32 bytes,
+  base64). Cards issued before the key existed are converted at boot. Losing the key disables
+  every card.
+* **Minecraft linking names the account first.** The customer enters their username; a payment
+  of the challenge amount from any other account (Mojang resolves the payer's uuid) is parked as
+  unmatched and does not link.
+* **Database role.** With `BANK_DATABASE_URL_ADMIN` set (compose does), migrations run as the
+  owner and the app runs as `bank_app`, which can read and write rows but cannot drop tables,
+  truncate the ledger or disable its append-only triggers. `BANK_APP_DB_PASSWORD` is its password.
+* **Partner API:** each signature is accepted once (replays get 401), failed attempts are
+  throttled per address, and a payout idempotency key reused with a different body gets 422. The
+  same 422 applies to `/api/transfers`. The transaction feed never shows hidden customers' account
+  numbers.
+* **Statements** open only for someone signed in who can view the account.
+* **Headers:** CSP, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies, and
+  `no-store` on API responses, set by the app. Backups in `/var/backups/bank` are mode 600.
+* A deposit that cannot be credited (frozen destination) is parked instead of stalling the poll.

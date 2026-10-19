@@ -6,10 +6,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.auth import Customer, current_customer, get_conn
+from app.auth import Customer, current_customer, get_conn, require_page
 from app.services import cards as svc
 
-router = APIRouter(prefix="/api/cards", tags=["cards"])
+router = APIRouter(
+    prefix="/api/cards", tags=["cards"], dependencies=[Depends(require_page("cards"))]
+)
 Opt = Field(default=None, gt=0, max_digits=16, decimal_places=4)
 
 

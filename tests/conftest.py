@@ -12,6 +12,9 @@ os.environ.setdefault("BANK_DEV_LOGIN", "true")
 os.environ.setdefault("BANK_ALLOW_PRIVATE_WEBHOOKS", "true")
 os.environ.setdefault("BANK_PUBLIC_URL", "http://test")
 os.environ.setdefault("BANK_AUTH_RATE_PER_MINUTE", "100000")
+os.environ.setdefault(
+    "BANK_CARD_KEY", "dGVzdC1jYXJkLWtleS10ZXN0LWNhcmQta2V5LTAwMDAwMDAw"
+)  # 32 bytes
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
@@ -30,6 +33,15 @@ def fake_discord_dm(monkeypatch):
         return discord.DELIVERED
 
     monkeypatch.setattr(discord, "send_dm", send_dm)
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    # In-process buckets outlive a test; without this, tests that poll the fake DC a lot use up
+    # the per-minute budget of whichever tests run next.
+    from app import ratelimit
+
+    ratelimit._buckets.clear()
 
 
 @pytest_asyncio.fixture(scope="session")

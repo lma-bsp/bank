@@ -23,6 +23,8 @@ class Customer:
     display_name: str
     role: str
     discord_id: str | None
+    visible: bool = True
+    advised: bool = False
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,7 @@ async def current_customer(request: Request, conn: AsyncConnection = Depends(get
         await conn.execute(
             text(
                 "SELECT c.customer_id, c.handle, c.display_name, c.role, c.discord_id, "
-                "c.status FROM sessions s JOIN customers c USING (customer_id) "
+                "c.status, c.visible, c.advised_ts IS NOT NULL FROM sessions s JOIN customers c USING (customer_id) "
                 "WHERE s.token_hash = :h AND s.expires_ts > now() AND s.twofa_verified"
             ),
             {"h": sha256_hex(token)},
@@ -123,13 +125,28 @@ async def current_customer(request: Request, conn: AsyncConnection = Depends(get
     if row[5] != "active":
         raise HTTPException(403, f"account {row[5]}")
     ratelimit.hit(f"cust:{row[0]}", limit=240)
-    return Customer(row[0], row[1], row[2], row[3], row[4])
+    return Customer(row[0], row[1], row[2], row[3], row[4], row[6], row[7])
 
 
 async def require_admin(customer: Customer = Depends(current_customer)) -> Customer:
     if customer.role != "admin":
         raise HTTPException(403, "admin only")
     return customer
+
+
+def require_page(page: str):
+    """Customer routes behind a page an admin can switch off. Admins always get through."""
+
+    async def dep(
+        customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
+    ) -> Customer:
+        from app.services import settings_admin
+
+        if customer.role != "admin" and page in await settings_admin.disabled_pages(conn):
+            raise HTTPException(403, "this feature is currently disabled")
+        return customer
+
+    return dep
 
 
 def require_scope(scope: str):

@@ -75,11 +75,18 @@ def fake(monkeypatch):
     monkeypatch.setattr(settings, "dc_token", "tok")
     monkeypatch.setattr(settings, "dc_account_id", "111")
     monkeypatch.setattr(settings, "dc_inbound_since", "")
-    monkeypatch.setattr(settings, "dc_link_cooldown_hours", 0)
     monkeypatch.setattr(settings, "dc_firm_name", "TestFirm")
     rail = dc.DcTreasuryRail(transport=httpx.MockTransport(f.handler))
     rails.register(rail)
     f.rail = rail
+    # Mojang is not called: every paying uuid "is" the player Steve, which is the name the link
+    # tests declare. test_link_payment_from_another_account_is_refused overrides this.
+    f.names: dict[str, str] = {}
+
+    async def username_of(mc_uuid):
+        return f.names.get(mc_uuid, "Steve")
+
+    monkeypatch.setattr(dc, "username_of", username_of)
     yield f
     rails._REGISTRY.pop("dc_treasury", None)
 
@@ -177,6 +184,45 @@ async def test_memo_can_pay_a_business_account(new_client, fake):
     )
 
 
+async def test_business_name_is_stored_but_never_routes_deposits(
+    new_client, fake, admin, monkeypatch
+):
+    import secrets
+
+    from tests.test_business import make_org
+
+    owner, other = await new_client("bn"), await new_client("bo")
+    org_id, op, _ = await make_org(owner)
+    name = f"Acme Mining {secrets.token_hex(3)}"
+    url = f"/api/orgs/{org_id}/business-name"
+    assert (await other.http.put(url, json={"business_name": name})).status_code == 404
+    bad = await owner.http.put(url, json={"business_name": "a -> b"})
+    assert bad.status_code == 422
+    r = await owner.http.put(url, json={"business_name": f"  {name}  "})
+    assert r.status_code == 200 and r.json()["business_name"] == name
+    org2, _, _ = await make_org(other, "Other")
+    taken = await other.http.put(
+        f"/api/orgs/{org2}/business-name", json={"business_name": name.upper()}
+    )
+    assert taken.status_code == 409
+    orgs = (await owner.get("/api/orgs")).json()
+    assert next(o for o in orgs if o["org_id"] == org_id)["business_name"] == name
+    # The right of the arrow is the firm being paid (always the bank's own firm on this feed),
+    # so naming a business there must not credit it, and the bank's firm name is reserved.
+    await poll()
+    fake.add("40", memo=f"Business payment: Somebody -> {name.lower()}", uuid=uuid32())
+    await poll()
+    bal = next(
+        x["balance"] for x in (await owner.get("/api/accounts")).json() if x["account_id"] == op
+    )
+    assert Decimal(bal) == 0
+    monkeypatch.setattr(settings, "dc_firm_name", "TSEGovtBank")
+    own = await owner.http.put(url, json={"business_name": "tsegovtbank"})
+    assert own.status_code == 409
+    cleared = await admin.http.put(url, json={"business_name": None})  # bank admins may set it
+    assert cleared.status_code == 200 and cleared.json()["business_name"] is None
+
+
 async def test_multi_page_walk_and_overlap_dedupe(new_client, fake, monkeypatch):
     a = await new_client("pages")
     await poll()
@@ -191,11 +237,11 @@ async def test_multi_page_walk_and_overlap_dedupe(new_client, fake, monkeypatch)
 
 async def test_link_requires_2fa_and_matches_exact_amount_only(new_client, fake):
     c = await new_client("linker")
-    assert (await c.post("/api/minecraft/link")).status_code == 403
+    assert (await c.post("/api/minecraft/link", json={"username": "Steve"})).status_code == 403
     await link_discord(c)
-    ch = (await c.post("/api/minecraft/link")).json()
+    ch = (await c.post("/api/minecraft/link", json={"username": "Steve"})).json()
     assert Decimal(ch["amount"]) >= 1 and ch["pay_to"] == "TestFirm"
-    assert (await c.post("/api/minecraft/link")).json()["amount"] == ch[
+    assert (await c.post("/api/minecraft/link", json={"username": "Steve"})).json()["amount"] == ch[
         "amount"
     ]  # same pending one
     await poll()
@@ -219,11 +265,11 @@ async def test_minecraft_account_cannot_be_linked_to_two_customers(new_client, f
         await link_discord(c)
     await poll()
     mc = uuid32()
-    ca = (await a.post("/api/minecraft/link")).json()
+    ca = (await a.post("/api/minecraft/link", json={"username": "Steve"})).json()
     fake.add(ca["amount"], uuid=mc)
     await poll()
     assert (await a.get("/api/minecraft/link")).json()["linked"] is True
-    cb = (await b.post("/api/minecraft/link")).json()
+    cb = (await b.post("/api/minecraft/link", json={"username": "Steve"})).json()
     fake.add(cb["amount"], uuid=mc)  # same Minecraft account tries to attach to b
     await poll()
     assert (await b.get("/api/minecraft/link")).json()["linked"] is False
@@ -233,7 +279,10 @@ async def test_unlink_needs_a_valid_code(new_client, fake):
     c = await new_client("unl")
     await link_discord(c)
     await poll()
-    fake.add((await c.post("/api/minecraft/link")).json()["amount"], uuid=uuid32())
+    fake.add(
+        (await c.post("/api/minecraft/link", json={"username": "Steve"})).json()["amount"],
+        uuid=uuid32(),
+    )
     await poll()
     r = await c.post("/api/minecraft/unlink", json={})
     assert r.status_code == 202 and r.json()["status"] == "step_up_required"
@@ -254,7 +303,9 @@ async def linked_client(new_client, fake, fund, amount=200):
     await link_discord(c)
     await poll()
     mc = uuid32()
-    fake.add((await c.post("/api/minecraft/link")).json()["amount"], uuid=mc)
+    fake.add(
+        (await c.post("/api/minecraft/link", json={"username": "Steve"})).json()["amount"], uuid=mc
+    )
     await poll()
     fake.add(str(amount), uuid=mc)  # a real inbound DC payment: this is what backs withdrawals
     await poll()
@@ -282,15 +333,11 @@ async def test_withdrawal_goes_only_to_the_linked_minecraft_account(new_client, 
     assert p["fromAccountId"] == "111" and p["key"].startswith("bank-wd-")
 
 
-async def test_withdrawal_needs_a_link_and_respects_cooldown(new_client, fake, fund, monkeypatch):
+async def test_withdrawal_needs_a_link(new_client, fake, fund):
     c = await new_client("nolink")
     await fund(c, 100)
     body = {"account_id": c.checking, "rail": "dc_treasury", "destination": "", "amount": "5"}
     assert (await c.post("/api/withdrawals", json=body)).status_code == 409
-    d = await linked_client(new_client, fake, fund)
-    monkeypatch.setattr(settings, "dc_link_cooldown_hours", 24)
-    r = await d.post("/api/withdrawals", json={**body, "account_id": d.checking})
-    assert r.status_code == 403 and "newly linked" in r.text
     assert fake.payouts == []
 
 
@@ -396,28 +443,6 @@ async def test_ignored_payers_are_never_credited(new_client, fake, monkeypatch):
     assert await poll() == 0 and Decimal(await c.balance(c.checking)) == before
 
 
-async def test_over_cap_deposit_is_parked_not_credited_or_linked(
-    new_client, fake, engine, monkeypatch
-):
-    monkeypatch.setattr(settings, "dc_autocredit_max", "100")
-    c = await new_client("cap")
-    await link_discord(c)
-    await poll()
-    mc = uuid32()
-    ch = (await c.post("/api/minecraft/link")).json()
-    big = fake.add("500", uuid=mc, memo=c.accounts["checking"]["number"])
-    assert await poll() == 0
-    assert await c.balance(c.checking) == "0"
-    async with engine.connect() as conn:
-        assert (
-            await conn.execute(
-                text("SELECT status FROM rail_transactions WHERE external_id=:e"), {"e": str(big)}
-            )
-        ).scalar_one() == "unmatched"
-    assert (await c.get("/api/minecraft/link")).json()["linked"] is False
-    assert Decimal(ch["amount"]) < 100
-
-
 async def test_withdrawals_are_limited_to_what_the_rail_took_in(new_client, fake, fund, engine):
     c = await linked_client(
         new_client, fake, None, amount=100
@@ -435,6 +460,15 @@ async def test_withdrawals_are_limited_to_what_the_rail_took_in(new_client, fake
     assert second.status_code == 409  # the 60 already counts against the pool
     await rails.process_withdrawals()
     assert [p["amount"] for p in fake.payouts] == ["60.0000"]
+
+
+async def test_short_balance_is_reported_before_the_rail_limit(new_client, fake):
+    # Balance and pool are both short: the customer hears about their balance, not the pool.
+    c = await linked_client(new_client, fake, None, amount=10)
+    body = {"account_id": c.checking, "rail": "dc_treasury", "destination": "", "amount": "500"}
+    r = await c.post("/api/withdrawals", json=body)
+    assert r.status_code == 400 and "not enough money" in r.text, r.text
+    assert fake.payouts == []
 
 
 async def test_backing_check_runs_even_when_two_factor_is_satisfied(new_client, fake, fund, engine):
@@ -469,3 +503,27 @@ def test_dc_refuses_to_enable_behind_the_prototype_login(monkeypatch):
     monkeypatch.setattr(settings, "dev_login", False)
     assert dc.register_if_configured() is True and "dc_treasury" in rails._REGISTRY
     rails._REGISTRY.pop("dc_treasury", None)
+
+
+async def test_rate_limited_payout_stays_queued_not_refunded(new_client, fake, fund, engine):
+    from app import ratelimit
+
+    c = await linked_client(new_client, fake, fund)
+    r = await c.post(
+        "/api/withdrawals",
+        json={"account_id": c.checking, "rail": "dc_treasury", "destination": "", "amount": "7"},
+    )
+    wid = r.json()["withdrawal_id"]
+    ratelimit._buckets["dc:transferToPlayer"] = (0.0, __import__("time").monotonic())
+    await rails.process_withdrawals()
+    async with engine.connect() as conn:
+        st = (
+            await conn.execute(
+                text("SELECT status FROM withdrawals WHERE withdrawal_id=:w"), {"w": wid}
+            )
+        ).scalar()
+    assert st == "processing" and fake.payouts == []
+    assert Decimal(await c.balance(c.checking)) == c.base - 7  # not refunded either
+    ratelimit._buckets.clear()
+    await rails.process_withdrawals()
+    assert [p["amount"] for p in fake.payouts] == ["7.0000"]

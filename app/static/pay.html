@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pay</title><link rel="stylesheet" href="/static/app.css"></head><body><div class="wrap" id="root"></div>
+<title>Pay</title><link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png"><link rel="icon" type="image/png" sizes="512x512" href="/static/icon-512.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="/static/app.css"></head><body><div class="wrap" id="root"></div>
 <script type="module">import { h, $, fmt, api, say, run, setMsgEl } from '/static/lib.js';
 const token = location.pathname.split('/').pop(); const root = $('#root');
 const msg = h('div', { class: 'err' }); setMsgEl(msg);
@@ -13,4 +13,4 @@ root.replaceChildren(h('h1', {}, 'Pay ' + c.merchant), h('div', { class: 'box' }
   c.status !== 'open' ? h('p', {}, 'This checkout is ' + c.status + '.') : h('div', {},
     h('div', { class: 'box' }, h('h2', {}, 'Pay with a card'), h('div', { class: 'row' }, f.num, f.cvv, f.mm, f.yy),
       h('button', { class: 'pri', onclick: () => run(async () => done(await api('/api/checkouts/' + token + '/card', { body: { card_number: f.num.value.replace(/\s/g,''), cvv: f.cvv.value, exp_month: Number(f.mm.value), exp_year: Number(f.yy.value) } }))) }, 'Pay')),
-    h('div', { class: 'box' }, h('h2', {}, 'Or pay from your bank account'), me ? h('div', { class: 'row' }, sel, h('button', { class: 'pri', onclick: () => run(async () => done(await api('/api/checkouts/' + token + '/pay', { body: { from_account: sel.value } }))) }, 'Pay')) : h('p', {}, h('a', { href: '/app' }, 'Sign in'), ' then return to this page.'))), msg);</script></body></html>
+    h('div', { class: 'box' }, h('h2', {}, 'Or pay from your bank account'), me ? h('div', { class: 'row' }, sel, h('button', { class: 'pri', onclick: () => run(async () => done(await api('/api/checkouts/' + token + '/pay', { body: { from_account: sel.value } }))) }, 'Pay')) : h('p', {}, h('a', { href: '/accounts' }, 'Sign in'), ' then return to this page.'))), msg);</script></body></html>

@@ -56,6 +56,23 @@ async def create_org(conn, customer_id: UUID, name: str, handle: str) -> UUID:
     return org_id
 
 
+async def customer_by_id(conn, customer_id: UUID):
+    from app.auth import Customer
+
+    row = (
+        await conn.execute(
+            text(
+                "SELECT customer_id, handle, display_name, role, discord_id, visible "
+                "FROM customers WHERE customer_id=:c"
+            ),
+            {"c": customer_id},
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(404, "customer not found")
+    return Customer(*row)
+
+
 async def member_role(conn, org_id: UUID, customer_id: UUID) -> str | None:
     return (
         await conn.execute(
@@ -87,33 +104,34 @@ async def operating_account(conn, org_id: UUID) -> UUID:
 # --- maker-checker -------------------------------------------------------------------------
 
 
+APPROVAL_KINDS = ("transfer", "payroll", "withdrawal", "checkout", "invoice", "schedule")
+
+
 async def maybe_queue_for_approval(
-    conn, *, customer, from_account: UUID, to: UUID, amount: Decimal, memo, idem: str
+    conn, *, customer, from_account: UUID, amount: Decimal, kind: str, payload: dict
 ) -> UUID | None:
+    """Every way money can leave an org account goes through here: if the org has an approval
+    threshold and the amount reaches it, the action is parked for a second member (decide())
+    and its id returned; otherwise None and the caller proceeds. payload["idem"] dedupes."""
+    assert kind in APPROVAL_KINDS and payload.get("idem")
     org = await org_of_account(conn, from_account)
     if not org or org[1] is None or Decimal(amount) < org[1]:
         return None
     existing = (
         await conn.execute(
-            text("SELECT action_id FROM pending_actions WHERE payload->>'idem' = :i"), {"i": idem}
+            text("SELECT action_id FROM pending_actions WHERE payload->>'idem' = :i"),
+            {"i": payload["idem"]},
         )
     ).scalar()
     if existing:
         return existing
-    payload = {
-        "from": str(from_account),
-        "to": str(to),
-        "amount": str(amount),
-        "memo": memo,
-        "idem": idem,
-    }
     aid = (
         await conn.execute(
             text(
                 "INSERT INTO pending_actions (org_id, kind, payload, requested_by) "
-                "VALUES (:o, 'transfer', CAST(:p AS jsonb), :r) RETURNING action_id"
+                "VALUES (:o, :k, CAST(:p AS jsonb), :r) RETURNING action_id"
             ),
-            {"o": org[0], "p": json.dumps(payload), "r": customer.customer_id},
+            {"o": org[0], "k": kind, "p": json.dumps(payload), "r": customer.customer_id},
         )
     ).scalar_one()
     await audit(
@@ -147,6 +165,10 @@ async def decide(conn, customer, action_id: UUID, approve: bool) -> dict:
     result: dict = {}
     if approve:
         p = row[2]
+        # The requester must still be allowed to spend from the account: approval confirms
+        # their request, it does not lend them the approver's rights.
+        if "from" in p and "pay" not in await accts.access(conn, row[3], UUID(p["from"])):
+            raise HTTPException(409, "the requester no longer has access to the source account")
         if row[1] == "transfer":
             r = await accts.transfer(
                 conn,
@@ -161,6 +183,22 @@ async def decide(conn, customer, action_id: UUID, approve: bool) -> dict:
             result = {"journal_id": str(r.journal_id)}
         elif row[1] == "payroll":
             result = await execute_payroll(conn, UUID(p["batch_id"]), actor=row[3])
+        elif row[1] == "withdrawal":
+            from app.services import rails
+
+            result = await rails.execute_withdrawal(conn, row[3], p)
+        elif row[1] == "checkout":
+            from app.services import cards
+
+            requester = await customer_by_id(conn, row[3])
+            result = await cards.pay_checkout_with_account(
+                conn, requester, p["token"], UUID(p["from"])
+            )
+        elif row[1] == "invoice":
+            requester = await customer_by_id(conn, row[3])
+            result = await pay_invoice(conn, requester, p["token"], UUID(p["from"]), "")
+        elif row[1] == "schedule":
+            result = await accts.insert_schedule(conn, row[3], p)
     await conn.execute(
         text(
             "UPDATE pending_actions SET status=:s, decided_by=:d, decided_ts=now(), "

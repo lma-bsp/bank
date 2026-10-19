@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy import text
 
 from app import db
-from app.services import cards, dc_treasury, jobs, rails, webhooks
+from app.services import cards, dc_treasury, jobs, notes, rails, webhooks
 
 log = logging.getLogger("bank.worker")
 LOCK_ID = 727002
@@ -29,7 +29,11 @@ async def tick() -> None:
             await fn()
         except Exception:
             log.exception("job %s failed", name)
-    for name, fn in (("scheduled", jobs.run_scheduled), ("daily", jobs.run_daily)):
+    for name, fn in (
+        ("scheduled", jobs.run_scheduled),
+        ("daily", jobs.run_daily),
+        ("weekly_notes", notes.run_weekly),
+    ):
         try:
             async with db.engine.begin() as conn:
                 await fn(conn, now)

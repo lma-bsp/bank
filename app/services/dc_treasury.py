@@ -180,6 +180,37 @@ class DcTreasuryRail:
         )
         return Decimal(str((r or {})["balance"]))
 
+    async def _walk(self, account_id: str, token: str | None, floor: datetime | None):
+        """Feed items settled at or after `floor` (all of them if None), newest first. The second
+        value is False when the walk hit MAX_PAGES with older history still unread."""
+        items_out: list[dict] = []
+        page = 1
+        while page <= MAX_PAGES:
+            res = await call(
+                "getTransactions",
+                path_params={"accountId": account_id},
+                params={"limit": PAGE_LIMIT, "page": page},
+                token=token,
+                transport=self._transport,
+            )
+            items = (res or {}).get("items") or []
+            oldest = None
+            for it in items:
+                settled = parse_ts(it.get("settledAt"))
+                if settled and (oldest is None or settled < oldest):
+                    oldest = settled
+                if floor is None or not settled or settled >= floor:
+                    items_out.append(it)
+            total_pages = int((res or {}).get("totalPages") or 1)
+            if (
+                not items
+                or page >= total_pages
+                or (floor and oldest is not None and oldest < floor)
+            ):
+                return items_out, True
+            page += 1
+        return items_out, False
+
     async def list_transactions(self, cursor: str | None):
         """cursor is the ISO time of the last completed walk (the watermark).
 
@@ -189,47 +220,30 @@ class DcTreasuryRail:
         since = parse_ts(cursor) or parse_ts(settings.dc_inbound_since)
         if since is None:
             return [], started.isoformat()
-        floor = since - OVERLAP
+        items, complete = await self._walk(settings.dc_account_id, None, since - OVERLAP)
         out: list[RailTx] = []
-        page = 1
-        while page <= MAX_PAGES:
-            res = await call(
-                "getTransactions",
-                path_params={"accountId": settings.dc_account_id},
-                params={"limit": PAGE_LIMIT, "page": page},
-                transport=self._transport,
-            )
-            items = (res or {}).get("items") or []
-            oldest = None
-            for it in items:
-                settled = parse_ts(it.get("settledAt"))
-                if settled and (oldest is None or settled < oldest):
-                    oldest = settled
-                try:
-                    amount = Decimal(str(it.get("amount")))
-                except Exception:
-                    continue
-                if amount <= 0 or it.get("txnId") is None or (settled and settled < floor):
-                    continue  # outbound, malformed, or older than the watermark
-                memo = str(it.get("memo") or it.get("message") or "")
-                payer = undash(str(it["initiatorUuid"])) if it.get("initiatorUuid") else None
-                if _foreign(memo, payer):
-                    continue  # another service's traffic on this firm: not ours to credit
-                out.append(
-                    RailTx(
-                        external_id=str(it["txnId"]),
-                        amount=amount,
-                        reference=memo or None,
-                        payer=payer,
-                        memo=memo,
-                        raw=it,
-                    )
+        for it in items:
+            try:
+                amount = Decimal(str(it.get("amount")))
+            except Exception:
+                continue
+            if amount <= 0 or it.get("txnId") is None:
+                continue  # outbound or malformed
+            memo = str(it.get("memo") or it.get("message") or "")
+            payer = undash(str(it["initiatorUuid"])) if it.get("initiatorUuid") else None
+            if _foreign(memo, payer):
+                continue  # another service's traffic on this firm: not ours to credit
+            out.append(
+                RailTx(
+                    external_id=str(it["txnId"]),
+                    amount=amount,
+                    reference=memo or None,
+                    payer=payer,
+                    memo=memo,
+                    raw=it,
                 )
-            total_pages = int((res or {}).get("totalPages") or 1)
-            if not items or page >= total_pages or (oldest is not None and oldest < floor):
-                break
-            page += 1
-        else:
+            )
+        if not complete:
             # Hit the page cap with older history still unread: keep the watermark where it is so
             # the next poll covers it, and make noise (dedupe makes the re-read harmless).
             log.error(
@@ -238,17 +252,29 @@ class DcTreasuryRail:
             return list(reversed(out)), cursor or since.isoformat()
         return list(reversed(out)), started.isoformat()  # oldest first
 
+    async def payout_history(self, since: datetime | None) -> tuple[list[dict], bool]:
+        """Outgoing items (our payouts, amount < 0) of the payout account, oldest first. These
+        carry the balance notes; see app/services/notes.py."""
+        token, account = _payout_creds()
+        items, complete = await self._walk(account, token, since - OVERLAP if since else None)
+        out = []
+        for it in items:
+            try:
+                if Decimal(str(it.get("amount"))) < 0 and it.get("txnId") is not None:
+                    out.append(it)
+            except Exception:
+                continue
+        return list(reversed(out)), complete
+
     async def route(self, conn: AsyncConnection, tx: RailTx) -> str | None:
         """Where to credit an inbound payment (an account id), or None to park it.
 
         1. A payment that exactly matches a pending link challenge links its sender.
         2. An account number in the memo (people and businesses can be paid in-game).
-        3. The sender's verified Minecraft account, to their checking account."""
-        if tx.amount > Decimal(settings.dc_autocredit_max):
-            log.warning(
-                "dc deposit %s of %s is over the auto-credit cap: parked", tx.external_id, tx.amount
-            )
-            return None
+        3. The sender's verified Minecraft account, to their checking account.
+
+        Not the Exchange's FIRM rule: in "Business payment: PAYER -> FIRM" the FIRM is the firm
+        being paid, which for this feed is always the bank's own firm."""
         if tx.payer:
             await complete_link(
                 conn, amount=tx.amount, payer=tx.payer, txn_id=tx.external_id, memo=tx.memo or ""
@@ -305,6 +331,8 @@ class DcTreasuryRail:
                 transport=self._transport,
             )
         except DcError as e:
+            if e.code == "LOCAL_RATE_LIMITED":  # refused before any request: nothing moved
+                return WithdrawResult(ok=False, retry_later=True, error=e.message)
             return WithdrawResult(
                 ok=False, safe_to_reverse=safe_to_reverse(e), error=f"{e.code}: {e.message}"
             )
@@ -336,11 +364,37 @@ async def unlink(conn: AsyncConnection, customer) -> None:
     )
 
 
-async def start_link(conn: AsyncConnection, customer) -> dict:
-    """Issue a payment challenge: pay this exact amount in-game to prove the Minecraft account."""
+MC_NAME = re.compile(r"^[A-Za-z0-9_]{3,16}$")
+
+
+async def username_of(mc_uuid: str) -> str | None:
+    """The Minecraft account's current name from Mojang, or None if it cannot be learned."""
+    try:
+        async with httpx.AsyncClient(timeout=8) as http:
+            r = await http.get(
+                f"{settings.mojang_api_base}/session/minecraft/profile/{undash(mc_uuid)}"
+            )
+    except httpx.HTTPError as e:
+        log.warning("mojang lookup failed for %s: %s", mc_uuid, e)
+        return None
+    if r.status_code != 200:
+        return None
+    try:
+        return r.json().get("name")
+    except ValueError:
+        return None
+
+
+async def start_link(conn: AsyncConnection, customer, mc_username: str) -> dict:
+    """Issue a payment challenge: pay this exact amount in-game, from `mc_username`, to prove the
+    Minecraft account. Naming the account up front means a payment of the right amount from
+    anyone else cannot complete it."""
     from app.services.accounts import require_discord
 
     require_discord(customer, "link a Minecraft account")
+    mc_username = mc_username.strip()
+    if not MC_NAME.fullmatch(mc_username):
+        raise HTTPException(400, "enter your Minecraft username (3-16 letters, digits or _)")
     if (
         await conn.execute(
             text("SELECT 1 FROM minecraft_links WHERE customer_id=:c"), {"c": customer.customer_id}
@@ -356,39 +410,59 @@ async def start_link(conn: AsyncConnection, customer) -> dict:
     pending = (
         await conn.execute(
             text(
-                "SELECT amount, expires_ts FROM minecraft_link_challenges "
+                "SELECT amount, expires_ts, mc_username FROM minecraft_link_challenges "
                 "WHERE customer_id=:c AND status='pending'"
             ),
             {"c": customer.customer_id},
         )
     ).first()
-    if pending:
-        return _challenge(pending[0], pending[1])
+    if pending and (pending[2] or "").lower() == mc_username.lower():
+        return _challenge(pending[0], pending[1], pending[2])
+    if pending:  # a different name: retire the old challenge, a payment must match the new one
+        await conn.execute(
+            text(
+                "UPDATE minecraft_link_challenges SET status='replaced' "
+                "WHERE customer_id=:c AND status='pending'"
+            ),
+            {"c": customer.customer_id},
+        )
     expires = datetime.now(UTC) + CHALLENGE_TTL
     for _ in range(25):
         amount = (Decimal(random.randint(100, 9999)) / 100).quantize(Decimal("0.01"))
         row = (
             await conn.execute(
                 text(
-                    "INSERT INTO minecraft_link_challenges (customer_id, amount, expires_ts) "
-                    "VALUES (:c,:a,:e) ON CONFLICT DO NOTHING RETURNING amount"
+                    "INSERT INTO minecraft_link_challenges (customer_id, amount, expires_ts, "
+                    "mc_username) VALUES (:c,:a,:e,:n) ON CONFLICT DO NOTHING RETURNING amount"
                 ),
-                {"c": customer.customer_id, "a": amount, "e": expires},
+                {"c": customer.customer_id, "a": amount, "e": expires, "n": mc_username},
             )
         ).first()
         if row:
-            return _challenge(amount, expires)
+            return _challenge(amount, expires, mc_username)
     raise HTTPException(503, "no free challenge amount, try again shortly")
 
 
-def _challenge(amount: Decimal, expires: datetime) -> dict:
+def deposit_info() -> dict:
+    """What a customer needs to pay in from the game: `/db pay into <pay_to> <amount>`."""
+    return {"pay_to": settings.dc_firm_name or None}
+
+
+def _challenge(amount: Decimal, expires: datetime, mc_username: str | None = None) -> dict:
     return {
         "amount": f"{amount:.2f}",
         "expires": expires.isoformat(),
+        "username": mc_username,
         "pay_to": settings.dc_firm_name or "the bank's DC Treasury firm",
-        "instructions": "Pay exactly this amount from your Minecraft account. The payment is "
-        "credited to your checking account once it is recognised.",
+        "instructions": f"Pay exactly this amount from the Minecraft account {mc_username}. "
+        "The payment is credited to your checking account once it is recognised.",
     }
+
+
+def memo_payer_name(memo: str) -> str | None:
+    if "->" in memo:  # "Business payment: NAME -> FIRM"
+        return memo.split("->", 1)[0].split(":")[-1].strip()[:32] or None
+    return None
 
 
 async def complete_link(
@@ -397,7 +471,7 @@ async def complete_link(
     row = (
         await conn.execute(
             text(
-                "SELECT challenge_id, customer_id FROM minecraft_link_challenges "
+                "SELECT challenge_id, customer_id, mc_username FROM minecraft_link_challenges "
                 "WHERE status='pending' AND amount=:a AND expires_ts > now() FOR UPDATE"
             ),
             {"a": amount.quantize(Decimal("0.01"))},
@@ -405,6 +479,21 @@ async def complete_link(
     ).first()
     if row is None:
         return False
+    # The payer must be the account the customer named. Mojang says who owns the paying uuid;
+    # the memo's "NAME -> FIRM" is a fallback only when Mojang cannot be reached.
+    expected = (row[2] or "").lower()
+    name = await username_of(payer)
+    if name is None:
+        name = memo_payer_name(memo)
+    if not expected or not name or name.lower() != expected:
+        log.warning(
+            "link payment %s from %s (%s) does not match the challenge's account %r",
+            txn_id,
+            payer,
+            name,
+            row[2],
+        )
+        return False  # challenge stays pending for the right payer; this payment is parked
     taken = (
         await conn.execute(text("SELECT 1 FROM minecraft_links WHERE mc_uuid=:u"), {"u": payer})
     ).first()
@@ -417,9 +506,6 @@ async def complete_link(
             {"t": txn_id, "c": row[0]},
         )
         return False
-    name = None
-    if "->" in memo:  # "Business payment: NAME -> FIRM"
-        name = memo.split("->", 1)[0].split(":")[-1].strip()[:32] or None
     await conn.execute(
         text(
             "INSERT INTO minecraft_links (customer_id, mc_uuid, mc_username, matched_txn) "
@@ -453,8 +539,3 @@ async def linked_uuid(conn: AsyncConnection, customer_id: UUID) -> tuple[str, da
         )
     ).first()
     return (row[0], row[1]) if row else None
-
-
-def cooldown_remaining(verified: datetime) -> timedelta:
-    ready = verified + timedelta(hours=settings.dc_link_cooldown_hours)
-    return max(ready - datetime.now(UTC), timedelta(0))

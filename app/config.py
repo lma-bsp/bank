@@ -3,13 +3,22 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://bank:bank@postgres:5432/bank"
+    # Owner connection, used only to replay migrations and to maintain the runtime role. When
+    # set, database_url should be the low-privilege `bank_app` role (db.ensure_app_role), which
+    # cannot drop tables or disable the ledger's append-only triggers.
+    database_url_admin: str = ""
+    app_db_password: str = ""  # password given to the bank_app role (compose passes it)
     environment: str = "prod"
+    # Keyed hashing of card numbers and CVVs at rest (base64, 32 bytes). Cards cannot be issued
+    # or charged without it. Losing it means every issued card stops working.
+    card_key: str = ""
+    mojang_api_base: str = "https://sessionserver.mojang.com"  # Minecraft uuid -> username
     currency: str = "BCR"
     public_url: str = "https://bank.installe.us"
 
     # Login, same as the Exchange: Discord OAuth (the Exchange's app), then a 6-digit code DM'd
-    # by the Exchange's bot. dev_login lets anyone sign in by name and must only be on behind
-    # another gate (nginx basic auth).
+    # by the Exchange's bot. dev_login lets anyone sign in by name and must never be on in prod
+    # (nothing in front of the app gates it any more).
     discord_client_id: str = ""
     discord_client_secret: str = ""
     discord_bot_token: str = ""  # sends 2FA codes over Discord's REST API (no gateway)
@@ -35,14 +44,15 @@ class Settings(BaseSettings):
     dc_inbound_since: str = (
         ""  # ISO time; default = first poll after enabling (never credit history)
     )
-    dc_link_cooldown_hours: int = 24
     # Safeguards for sharing a firm with another service (the Exchange):
     dc_ignore_memo_prefixes: str = "Auto-sweep"  # comma separated; those payments are not ours
     dc_ignore_payers: str = ""  # comma separated Minecraft UUIDs whose payments are never credited
-    dc_autocredit_max: str = (
-        "10000"  # larger inbound payments are parked for a person, never auto-credited
-    )
-    dc_allow_with_dev_login: bool = False  # refuse to move real money behind the prototype login  # a freshly linked Minecraft account cannot be paid out to yet
+    dc_allow_with_dev_login: bool = False  # refuse to move real money behind the prototype login
+    # Balance notes (app/notecodec.py): every DC payout's memo is an encrypted snapshot of the
+    # player's balances. Off while note_key is empty. Losing the key makes every note unreadable.
+    note_key: str = ""  # base64, 32 bytes: python app/notecodec.py new-key
+    note_key_id: int = 1
+    dc_memo_max: int = 120  # longest memo DC accepts; longer notes are split over 0.01 payouts
     allow_private_webhooks: bool = False  # tests only
     trusted_proxies: str = "127.0.0.0/8,172.16.0.0/12"
 

@@ -28,7 +28,15 @@ CREATE TABLE IF NOT EXISTS twofa_challenges (
     ip_address   TEXT,
     user_agent   TEXT,
     CONSTRAINT twofa_purpose_known
-        CHECK (purpose IN ('login', 'transfer', 'withdrawal', 'invoice', 'minecraft_unlink'))
+        CHECK (purpose IN ('login', 'transfer', 'withdrawal', 'invoice', 'minecraft_unlink',
+                           'account_close', 'schedule', 'checkout'))
 );
+-- Keep the purpose list in step with twofa.STEP_UP on databases created before a purpose was
+-- added (CREATE TABLE IF NOT EXISTS leaves the old constraint in place). Same file, so the
+-- definition lives in one place.
+ALTER TABLE twofa_challenges DROP CONSTRAINT IF EXISTS twofa_purpose_known;
+ALTER TABLE twofa_challenges ADD CONSTRAINT twofa_purpose_known
+    CHECK (purpose IN ('login', 'transfer', 'withdrawal', 'invoice', 'minecraft_unlink',
+                       'account_close', 'schedule', 'checkout', 'admin_action'));
 CREATE INDEX IF NOT EXISTS twofa_challenges_recent_idx
     ON twofa_challenges (customer_id, purpose, created_ts DESC);

@@ -36,7 +36,7 @@ def browser() -> httpx.AsyncClient:
 def fragment(r: httpx.Response) -> dict:
     assert r.status_code == 303, r.text
     loc = r.headers["location"]
-    assert loc.startswith("/app#")
+    assert loc.startswith("/accounts#")
     return {k: v[0] for k, v in parse_qs(urlparse(loc).fragment).items()}
 
 

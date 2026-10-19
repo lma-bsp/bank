@@ -63,7 +63,12 @@ async def credit_score(conn: AsyncConnection, customer_id: UUID) -> int:
     ).scalar_one()
     paid_loans = (
         await conn.execute(
-            text("SELECT count(*) FROM loans WHERE customer_id=:c AND status='paid'"),
+            # Only loans carried for at least a month count: a loan taken and paid off the same
+            # day is a free way to farm score, not a repayment history.
+            text(
+                "SELECT count(*) FROM loans WHERE customer_id=:c AND status='paid' "
+                "AND disbursed_ts < now() - interval '30 days'"
+            ),
             {"c": customer_id},
         )
     ).scalar_one()

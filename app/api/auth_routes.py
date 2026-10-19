@@ -1,5 +1,6 @@
 import re
 import secrets
+from dataclasses import replace
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -63,9 +64,7 @@ async def upsert_customer(
         )
     ).scalar_one()
     await accts.open_account(conn, owner_kind="customer", owner_id=str(cid), kind="checking")
-    await accts.open_account(
-        conn, owner_kind="customer", owner_id=str(cid), kind="savings", apy="0.02"
-    )
+    await accts.open_account(conn, owner_kind="customer", owner_id=str(cid), kind="savings")
     await audit(
         conn, actor_kind="system", actor_id=None, action="customer.created", target=str(cid)
     )
@@ -79,6 +78,8 @@ def _me(c: Customer) -> dict:
         "display_name": c.display_name,
         "role": c.role,
         "discord": c.discord_id is not None,
+        "visible": c.visible,
+        "advised": c.advised,
     }
 
 
@@ -87,12 +88,17 @@ def _limit(request: Request) -> None:
 
 
 @router.get("/config")
-async def config() -> dict:
+async def config(conn: AsyncConnection = Depends(get_conn)) -> dict:
+    from app.services import settings_admin
+
     return {
         "discord": bool(settings.discord_client_id),
         "dev_login": settings.dev_login,
         "currency": settings.currency,
         "step_up_threshold": settings.step_up_threshold,
+        "disabled_pages": sorted(await settings_admin.disabled_pages(conn)),
+        # Balance notes (app/notecodec.py): shown in the onboarding advisement and on Security.
+        "notes": {"on": bool(settings.note_key), **await settings_admin.note_schedule(conn)},
     }
 
 
@@ -108,6 +114,56 @@ async def me(customer: Customer = Depends(current_customer)) -> dict:
     return _me(customer)
 
 
+class Prefs(BaseModel):
+    visible: bool
+
+
+@router.patch("/me")
+async def update_me(
+    body: Prefs,
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    await conn.execute(
+        text("UPDATE customers SET visible = :v WHERE customer_id = :c"),
+        {"v": body.visible, "c": customer.customer_id},
+    )
+    await audit(
+        conn,
+        actor_kind="customer",
+        actor_id=str(customer.customer_id),
+        action="customer.visibility",
+        target=str(customer.customer_id),
+        detail={"visible": body.visible},
+    )
+    return _me(replace(customer, visible=body.visible))
+
+
+@router.post("/me/advised")
+async def acknowledge_advisement(
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    """The customer read the onboarding advisement (what the bank is, 2FA, the weekly balance
+    notes and who can read them). Recorded once; the console shows the advisement until then."""
+    await conn.execute(
+        text(
+            "UPDATE customers SET advised_ts = COALESCE(advised_ts, now()) WHERE customer_id = :c"
+        ),
+        {"c": customer.customer_id},
+    )
+    if not customer.advised:
+        await audit(
+            conn,
+            actor_kind="customer",
+            actor_id=str(customer.customer_id),
+            action="customer.advised",
+            target=str(customer.customer_id),
+            detail={},
+        )
+    return _me(replace(customer, advised=True))
+
+
 class DevLogin(BaseModel):
     name: str = Field(min_length=2, max_length=40)
 
@@ -119,7 +175,7 @@ async def dev_login(
     if not settings.dev_login:
         raise HTTPException(404, "not found")
     cid, _ = await upsert_customer(conn, name=body.name.strip(), discord_id=None)
-    # The prototype login has no second factor: it is only ever on behind nginx basic auth.
+    # The prototype login has no second factor and nothing in front of the app gates it: dev only.
     auth.set_cookie(response, await auth.create_session(conn, cid, request, twofa_verified=True))
     return {"ok": True}
 
@@ -143,10 +199,10 @@ async def logout(
 #
 # 1. /discord/login       -> Discord consent (scope identify, single-use 5 minute state)
 # 2. /discord/callback    -> identity, blacklist gate, customer, code DM'd by the bot.
-#                            Redirects to /app#2fa=<challenge_id>. No session yet.
+#                            Redirects to /accounts#2fa=<challenge_id>. No session yet.
 # 3. POST /2fa/verify     -> code checked, session cookie issued
 #    POST /2fa/resend     -> new code (3 per 10 minutes)
-# Failures redirect to /app#login_error=<code>.
+# Failures redirect to /accounts#login_error=<code>.
 
 STATE_COOKIE = "bank_oauth_state"
 
@@ -182,7 +238,7 @@ async def discord_login(request: Request, conn: AsyncConnection = Depends(get_co
 
 
 def _back(fragment: dict) -> RedirectResponse:
-    resp = RedirectResponse(f"/app#{urlencode(fragment)}", status_code=303)
+    resp = RedirectResponse(f"/accounts#{urlencode(fragment)}", status_code=303)
     resp.delete_cookie(STATE_COOKIE, path="/auth/discord")
     return resp
 

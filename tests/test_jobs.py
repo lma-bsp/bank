@@ -123,11 +123,14 @@ async def test_statement_opening_closing_and_sharing(new_client, fund, engine):
 
     from app.main import app
 
+    # The link opens for whoever can view the account; the token alone is not enough.
+    s = (await c.get(f"/api/statements/{t1}")).json()
+    assert (await c.get("/api/statements/nope")).status_code == 404
+    assert (await b.get(f"/api/statements/{t1}")).status_code == 404
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as anon:
-        s = (await anon.get(f"/api/statements/{t1}")).json()
-        assert (await anon.get("/api/statements/nope")).status_code == 404
+        assert (await anon.get(f"/api/statements/{t1}")).status_code == 401
         assert (await anon.get(f"/statements/{t1}")).status_code == 200  # the page itself
     assert s["opening"] == "0.0000" and s["closing"] == "60.0000"
     assert [x["amount"] for x in s["lines"]] == ["100.0000", "-40.0000"]

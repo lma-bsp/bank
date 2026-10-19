@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 from uuid import UUID
 
@@ -8,8 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.auth import Customer, current_customer, get_conn
 from app.config import settings
+from app.security import sha256_hex
 from app.services import accounts as svc
-from app.services.audit import audit
 
 router = APIRouter(prefix="/api", tags=["accounts"])
 
@@ -36,7 +37,10 @@ async def open_account(
 ) -> dict:
     n = (
         await conn.execute(
-            text("SELECT count(*) FROM accounts WHERE owner_kind='customer' AND owner_id=:o"),
+            text(
+                "SELECT count(*) FROM accounts WHERE owner_kind='customer' AND owner_id=:o "
+                "AND status <> 'closed'"
+            ),
             {"o": str(customer.customer_id)},
         )
     ).scalar_one()
@@ -47,7 +51,6 @@ async def open_account(
         owner_kind="customer",
         owner_id=str(customer.customer_id),
         kind=body.kind,
-        apy="0.02" if body.kind == "savings" else "0",
         nickname=body.nickname,
     )
     return {"account_id": str(aid)}
@@ -70,6 +73,40 @@ async def rename(
         {"n": body.nickname, "a": account_id},
     )
     return {"ok": True}
+
+
+class CloseIn(BaseModel):
+    sweep_to: str | None = Field(
+        default=None, max_length=64, description="account id, number, or @handle"
+    )
+
+
+@router.post("/accounts/{account_id}/close")
+async def close_account(
+    account_id: UUID,
+    body: CloseIn,
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+):
+    """Close an account. A remaining balance goes to `sweep_to` first. Nothing is deleted."""
+    from fastapi.responses import JSONResponse
+
+    row = await svc.close_check(conn, customer.customer_id, account_id)
+    to = await svc.resolve_destination(conn, body.sweep_to) if body.sweep_to else None
+    own = to is not None and await svc.access(conn, customer.customer_id, to)
+    if to is not None and row["balance"] > 0 and svc.needs_step_up(row["balance"]) and not own:
+        cid = await svc.start_step_up(
+            conn,
+            customer,
+            "account_close",
+            {"account": str(account_id), "to": str(to)},
+            f"closing an account and sending its {row['balance']:.2f} {settings.currency} "
+            f"balance to {body.sweep_to}",
+        )
+        return JSONResponse(
+            {"status": "step_up_required", "challenge_id": str(cid)}, status_code=202
+        )
+    return await svc.close_account(conn, customer.customer_id, account_id, to)
 
 
 @router.get("/accounts/{account_id}/history")
@@ -104,16 +141,39 @@ async def create_transfer(
     await svc.require(conn, customer.customer_id, body.from_account, "pay")
     to = await svc.resolve_destination(conn, body.to)
     idem = svc.new_idem(customer.customer_id, idempotency_key)
+    # A client retry with the same key but a different body is a bug on their side, not a
+    # second payment and not a silent replay of the first.
+    request_hash = sha256_hex(
+        f"{body.from_account}|{to}|{svc.money(body.amount)}|{body.memo or ''}"
+    )
+    prior = (
+        await conn.execute(
+            text(
+                "SELECT request_hash, response FROM idempotent_requests "
+                "WHERE scope='transfer' AND idem_key=:k"
+            ),
+            {"k": idem},
+        )
+    ).first()
+    if prior:
+        if prior[0] != request_hash:
+            raise HTTPException(422, "idempotency key was already used for a different request")
+        return {**prior[1], "replayed": True}
 
     # Org money above the org's threshold waits for a second member.
     held = await business.maybe_queue_for_approval(
         conn,
         customer=customer,
         from_account=body.from_account,
-        to=to,
         amount=body.amount,
-        memo=body.memo,
-        idem=idem,
+        kind="transfer",
+        payload={
+            "from": str(body.from_account),
+            "to": str(to),
+            "amount": str(body.amount),
+            "memo": body.memo,
+            "idem": idem,
+        },
     )
     if held:
         return JSONResponse({"status": "pending_approval", "action_id": str(held)}, status_code=202)
@@ -145,7 +205,15 @@ async def create_transfer(
         memo=body.memo,
         idempotency_key=idem,
     )
-    return {"status": "posted", "journal_id": str(r.journal_id), "replayed": not r.created}
+    resp = {"status": "posted", "journal_id": str(r.journal_id), "fee": str(r.fee)}
+    await conn.execute(
+        text(
+            "INSERT INTO idempotent_requests (scope, idem_key, request_hash, response) "
+            "VALUES ('transfer', :k, :h, CAST(:r AS jsonb)) ON CONFLICT DO NOTHING"
+        ),
+        {"k": idem, "h": request_hash, "r": json.dumps(resp)},
+    )
+    return {**resp, "replayed": not r.created}
 
 
 class Confirm(BaseModel):
@@ -193,11 +261,31 @@ async def confirm(
             memo=p["memo"],
             idempotency_key=p["idem"],
         )
-        return {"status": "posted", "journal_id": str(r.journal_id)}
+        resp = {"status": "posted", "journal_id": str(r.journal_id), "fee": str(r.fee)}
+        await conn.execute(
+            text(
+                "INSERT INTO idempotent_requests (scope, idem_key, request_hash, response) "
+                "VALUES ('transfer', :k, :h, CAST(:r AS jsonb)) ON CONFLICT DO NOTHING"
+            ),
+            {
+                "k": p["idem"],
+                "h": sha256_hex(
+                    f"{p['from']}|{p['to']}|{svc.money(p['amount'])}|{p['memo'] or ''}"
+                ),
+                "r": json.dumps(resp),
+            },
+        )
+        return resp
     if purpose == "withdrawal":
-        from app.services import rails
+        from app.services import rails, settings_admin
 
+        if customer.role != "admin" and "withdraw" in await settings_admin.disabled_pages(conn):
+            raise HTTPException(403, "this feature is currently disabled")
         return await rails.execute_withdrawal(conn, customer.customer_id, p)
+    if purpose == "account_close":
+        return await svc.close_account(
+            conn, customer.customer_id, UUID(p["account"]), UUID(p["to"])
+        )
     if purpose == "invoice":
         from app.services import business
 
@@ -207,6 +295,13 @@ async def confirm(
 
         await dc_treasury.unlink(conn, customer)
         return {"ok": True}
+    if purpose == "schedule":
+        await svc.require(conn, customer.customer_id, UUID(p["from"]), "pay")
+        return await svc.insert_schedule(conn, customer.customer_id, p)
+    if purpose == "checkout":
+        from app.services import cards
+
+        return await cards.pay_checkout_with_account(conn, customer, p["token"], UUID(p["from"]))
     raise HTTPException(400, "unknown challenge purpose")
 
 
@@ -287,41 +382,52 @@ async def create_schedule(
 ) -> dict:
     from datetime import datetime
 
+    from fastapi.responses import JSONResponse
+
     await svc.require(conn, customer.customer_id, body.from_account, "pay")
     to = await svc.resolve_destination(conn, body.to)
-    if svc.needs_step_up(body.amount):
-        svc.require_discord(customer, f"schedule {settings.step_up_threshold} or more")
     try:
         first = datetime.fromisoformat(body.first_run.replace("Z", "+00:00"))
     except ValueError as e:
         raise HTTPException(400, "bad first_run") from e
     if first.tzinfo is None:
         raise HTTPException(400, "first_run needs a timezone, e.g. 2026-11-01T09:00:00Z")
-    sid = (
-        await conn.execute(
-            text(
-                "INSERT INTO scheduled_transfers (created_by, from_account, to_account, amount, "
-                "memo, frequency, next_run_ts) VALUES (:c, :f, :t, :a, :m, :q, :n) RETURNING schedule_id"
-            ),
-            {
-                "c": customer.customer_id,
-                "f": body.from_account,
-                "t": to,
-                "a": body.amount,
-                "m": body.memo,
-                "q": body.frequency,
-                "n": first,
-            },
-        )
-    ).scalar_one()
-    await audit(
+    payload = {
+        "from": str(body.from_account),
+        "to": str(to),
+        "amount": str(body.amount),
+        "memo": body.memo,
+        "frequency": body.frequency,
+        "first_run": first.isoformat(),
+    }
+    from app.services import business
+
+    payload["idem"] = f"schedule:{customer.customer_id}:{sha256_hex(json.dumps(payload))}"
+    held = await business.maybe_queue_for_approval(
         conn,
-        actor_kind="customer",
-        actor_id=str(customer.customer_id),
-        action="schedule.created",
-        target=str(sid),
+        customer=customer,
+        from_account=body.from_account,
+        amount=body.amount,
+        kind="schedule",
+        payload=payload,
     )
-    return {"schedule_id": str(sid)}
+    if held:
+        return JSONResponse({"status": "pending_approval", "action_id": str(held)}, status_code=202)
+    # The worker posts a schedule's transfers without anyone present, so the code that a
+    # direct payment of this size would need is asked for now, when the schedule is made.
+    own = await svc.access(conn, customer.customer_id, to)
+    if svc.needs_step_up(body.amount) and not own:
+        cid = await svc.start_step_up(
+            conn,
+            customer,
+            "schedule",
+            payload,
+            f"a {body.frequency} scheduled payment of {body.amount} {settings.currency} to {body.to}",
+        )
+        return JSONResponse(
+            {"status": "step_up_required", "challenge_id": str(cid)}, status_code=202
+        )
+    return await svc.insert_schedule(conn, customer.customer_id, payload)
 
 
 @router.get("/schedules")
@@ -426,18 +532,27 @@ async def make_statement(
 
 
 @router.get("/statements/{token}")
-async def statement_data(token: str, conn: AsyncConnection = Depends(get_conn)) -> dict:
+async def statement_data(
+    token: str,
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    """A statement opens only for someone signed in who can view its account: the link is a
+    bookmark, not a bearer token that never expires."""
     row = (
         await conn.execute(
             text(
                 "SELECT s.period_start, s.period_end, s.opening, s.closing, s.lines, a.number, "
-                "a.kind FROM statements s JOIN accounts a USING (account_id) WHERE s.token=:t"
+                "a.kind, a.account_id FROM statements s JOIN accounts a USING (account_id) "
+                "WHERE s.token=:t"
             ),
             {"t": token},
         )
     ).first()
     if row is None:
         raise HTTPException(404, "statement not found")
+    if customer.role != "admin":
+        await svc.require(conn, customer.customer_id, row[7], "view")
     return {
         "period_start": str(row[0]),
         "period_end": str(row[1]),

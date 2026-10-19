@@ -1,18 +1,22 @@
+import re
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.auth import Customer, current_customer, get_conn
+from app.auth import Customer, current_customer, get_conn, require_page
 from app.config import settings
 from app.services import accounts as accts
 from app.services import business as biz
+from app.services.audit import audit
 
 router = APIRouter(prefix="/api", tags=["business"])
+_page = [Depends(require_page("business"))]  # routes on a page admins can switch off
 Amount = Field(gt=0, max_digits=16, decimal_places=4)
 
 
@@ -21,7 +25,7 @@ class OrgIn(BaseModel):
     handle: str = Field(pattern="^[a-z0-9][a-z0-9_]{1,31}$")
 
 
-@router.post("/orgs")
+@router.post("/orgs", dependencies=_page)
 async def create_org(
     body: OrgIn,
     customer: Customer = Depends(current_customer),
@@ -30,14 +34,15 @@ async def create_org(
     return {"org_id": str(await biz.create_org(conn, customer.customer_id, body.name, body.handle))}
 
 
-@router.get("/orgs")
+@router.get("/orgs", dependencies=_page)
 async def my_orgs(
     customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
 ) -> list[dict]:
     rows = (
         await conn.execute(
             text(
-                "SELECT o.org_id, o.name, o.handle, m.role, o.approval_threshold FROM orgs o "
+                "SELECT o.org_id, o.name, o.handle, m.role, o.approval_threshold, o.business_name "
+                "FROM orgs o "
                 "JOIN org_members m USING (org_id) WHERE m.customer_id=:c ORDER BY o.name"
             ),
             {"c": customer.customer_id},
@@ -50,6 +55,7 @@ async def my_orgs(
             "handle": r[2],
             "role": r[3],
             "approval_threshold": str(r[4]) if r[4] is not None else None,
+            "business_name": r[5],
         }
         for r in rows
     ]
@@ -59,22 +65,90 @@ class OrgSettings(BaseModel):
     approval_threshold: Decimal | None = Field(default=None, gt=0, max_digits=16, decimal_places=4)
 
 
-@router.patch("/orgs/{org_id}")
+@router.patch("/orgs/{org_id}", dependencies=_page)
 async def org_settings(
     org_id: UUID,
     body: OrgSettings,
     customer: Customer = Depends(current_customer),
     conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
-    await biz.require_org_perm(conn, org_id, customer.customer_id, "manage")
+    # Owners only: the threshold is the control on everyone else, so an admin member must not be
+    # able to switch it off and then pay themselves.
+    if await biz.require_org_perm(conn, org_id, customer.customer_id, "manage") != "owner":
+        raise HTTPException(403, "only the owner can change the approval threshold")
     await conn.execute(
         text("UPDATE orgs SET approval_threshold=:t WHERE org_id=:o"),
         {"t": body.approval_threshold, "o": org_id},
     )
+    await audit(
+        conn,
+        actor_kind="customer",
+        actor_id=str(customer.customer_id),
+        action="org.approval_threshold",
+        target=str(org_id),
+        detail={"threshold": str(body.approval_threshold)},
+    )
     return {"ok": True}
 
 
-@router.get("/orgs/{org_id}/members")
+# Same rules as the Exchange's business name: 2-64 of these characters, no "->" (it would break
+# "Business payment: PAYER -> FIRM" memo parsing), unique ignoring case.
+BUSINESS_NAME_RE = re.compile(r"^[A-Za-z0-9 ._&'-]+$")
+
+
+class BusinessNameIn(BaseModel):
+    business_name: str | None = Field(default=None, max_length=200)
+
+    @field_validator("business_name")
+    @classmethod
+    def clean(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = " ".join(v.split())
+        if not v:
+            return None
+        if not 2 <= len(v) <= 64:
+            raise ValueError("Business name must be 2-64 characters.")
+        if not BUSINESS_NAME_RE.match(v) or "->" in v:
+            raise ValueError("Use letters, numbers, spaces and . _ & ' - only.")
+        return v
+
+
+@router.put("/orgs/{org_id}/business-name", dependencies=_page)
+async def set_business_name(
+    org_id: UUID,
+    body: BusinessNameIn,
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    """The business's in-game company name. Owners and admins of the business, or bank admins,
+    may set it."""
+    if customer.role != "admin":
+        await biz.require_org_perm(conn, org_id, customer.customer_id, "manage")
+    if body.business_name and body.business_name.lower() == settings.dc_firm_name.lower():
+        raise HTTPException(409, "That business name is already taken.")  # the bank's own firm
+    try:
+        async with conn.begin_nested():
+            r = await conn.execute(
+                text("UPDATE orgs SET business_name=:n WHERE org_id=:o"),
+                {"n": body.business_name, "o": org_id},
+            )
+    except IntegrityError as e:
+        raise HTTPException(409, "That business name is already taken.") from e
+    if r.rowcount != 1:
+        raise HTTPException(404, "business not found")
+    await audit(
+        conn,
+        actor_kind="customer",
+        actor_id=str(customer.customer_id),
+        action="org.business_name",
+        target=str(org_id),
+        detail={"business_name": body.business_name},
+    )
+    return {"business_name": body.business_name}
+
+
+@router.get("/orgs/{org_id}/members", dependencies=_page)
 async def members(
     org_id: UUID,
     customer: Customer = Depends(current_customer),
@@ -98,7 +172,7 @@ class MemberIn(BaseModel):
     role: str = Field(pattern="^(admin|accountant|viewer)$")
 
 
-@router.post("/orgs/{org_id}/members")
+@router.post("/orgs/{org_id}/members", dependencies=_page)
 async def add_member(
     org_id: UUID,
     body: MemberIn,
@@ -127,7 +201,7 @@ async def add_member(
     return {"ok": True}
 
 
-@router.delete("/orgs/{org_id}/members/{handle}")
+@router.delete("/orgs/{org_id}/members/{handle}", dependencies=_page)
 async def remove_member(
     org_id: UUID,
     handle: str,
@@ -153,7 +227,7 @@ class SubAccount(BaseModel):
     nickname: str = Field(min_length=1, max_length=40)
 
 
-@router.post("/orgs/{org_id}/accounts")
+@router.post("/orgs/{org_id}/accounts", dependencies=_page)
 async def sub_account(
     org_id: UUID,
     body: SubAccount,
@@ -170,7 +244,7 @@ async def sub_account(
 # --- approvals -----------------------------------------------------------------------------
 
 
-@router.get("/orgs/{org_id}/approvals")
+@router.get("/orgs/{org_id}/approvals", dependencies=_page)
 async def approvals(
     org_id: UUID,
     customer: Customer = Depends(current_customer),
@@ -200,7 +274,7 @@ async def approvals(
     ]
 
 
-@router.post("/approvals/{action_id}/{decision}")
+@router.post("/approvals/{action_id}/{decision}", dependencies=_page)
 async def decide(
     action_id: UUID,
     decision: str,
@@ -222,7 +296,7 @@ class InvoiceIn(BaseModel):
     due: date | None = None
 
 
-@router.post("/orgs/{org_id}/invoices")
+@router.post("/orgs/{org_id}/invoices", dependencies=_page)
 async def create_invoice(
     org_id: UUID,
     body: InvoiceIn,
@@ -240,7 +314,7 @@ async def create_invoice(
     )
 
 
-@router.get("/orgs/{org_id}/invoices")
+@router.get("/orgs/{org_id}/invoices", dependencies=_page)
 async def list_invoices(
     org_id: UUID,
     customer: Customer = Depends(current_customer),
@@ -309,6 +383,24 @@ async def pay_invoice(
     amt = (
         await conn.execute(text("SELECT amount FROM invoices WHERE token=:t"), {"t": token})
     ).scalar()
+    if amt is not None:
+        held = await biz.maybe_queue_for_approval(
+            conn,
+            customer=customer,
+            from_account=body.from_account,
+            amount=amt,
+            kind="invoice",
+            payload={
+                "token": token,
+                "from": str(body.from_account),
+                "amount": str(amt),
+                "idem": f"invoice:{token}:{body.from_account}",
+            },
+        )
+        if held:
+            return JSONResponse(
+                {"status": "pending_approval", "action_id": str(held)}, status_code=202
+            )
     if amt is not None and accts.needs_step_up(amt):
         cid = await accts.start_step_up(
             conn,
@@ -338,7 +430,7 @@ class PayrollIn(BaseModel):
     lines: list[PayrollLine] = Field(min_length=1, max_length=500)
 
 
-@router.post("/orgs/{org_id}/payroll")
+@router.post("/orgs/{org_id}/payroll", dependencies=_page)
 async def create_payroll(
     org_id: UUID,
     body: PayrollIn,
@@ -377,7 +469,7 @@ async def create_payroll(
     return {"batch_id": str(bid), "total": str(total)}
 
 
-@router.post("/payroll/{batch_id}/submit")
+@router.post("/payroll/{batch_id}/submit", dependencies=_page)
 async def submit_payroll(
     batch_id: UUID,
     customer: Customer = Depends(current_customer),
@@ -395,7 +487,7 @@ class KeyIn(BaseModel):
     scopes: list[str]
 
 
-@router.post("/keys")
+@router.post("/keys", dependencies=_page)
 async def create_key(
     body: KeyIn,
     customer: Customer = Depends(current_customer),
@@ -411,7 +503,7 @@ async def create_key(
     )
 
 
-@router.get("/keys")
+@router.get("/keys", dependencies=_page)
 async def list_keys(
     customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
 ) -> list[dict]:
@@ -439,7 +531,7 @@ async def list_keys(
     ]
 
 
-@router.delete("/keys/{key_id}")
+@router.delete("/keys/{key_id}", dependencies=_page)
 async def revoke_key(
     key_id: UUID,
     customer: Customer = Depends(current_customer),

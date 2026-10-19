@@ -241,3 +241,25 @@ async def test_security_headers_and_csrf(new_client):
         assert (await anon.get("/api/accounts")).status_code == 401
         assert (await anon.get("/admin/summary")).status_code == 401
     assert (await a.get("/admin/summary")).status_code == 403  # signed in but not admin
+
+
+async def test_hidden_customer_cannot_be_paid_by_handle(new_client, fund):
+    a, b = await new_client("alice"), await new_client("bob")
+    await fund(a, 100)
+    assert b.me["visible"] is True
+    send = {"from_account": a.checking, "to": "@" + b.me["handle"], "amount": "5"}
+    assert (await a.post("/api/transfers", json=send)).status_code == 200
+    r = await b.http.patch("/auth/me", json={"visible": False})
+    assert r.status_code == 200 and r.json()["visible"] is False
+    assert (await b.get("/auth/me")).json()["visible"] is False
+    # @handle now reads as not found; the account number still works
+    assert (await a.post("/api/transfers", json=send)).status_code == 404
+    r = await a.post("/api/transfers", json={**send, "to": b.accounts["checking"]["number"]})
+    assert r.status_code == 200
+    others = {x["other"] for x in (await a.get(f"/api/accounts/{a.checking}/history")).json()}
+    assert b.me["handle"] not in others and "private" in others
+    # bob still sees alice by name
+    hist = (await b.get(f"/api/accounts/{b.checking}/history")).json()
+    assert all(x["other"] != "private" for x in hist)
+    await b.http.patch("/auth/me", json={"visible": True})
+    assert (await a.post("/api/transfers", json=send)).status_code == 200

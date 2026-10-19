@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bank.</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png"><link rel="icon" type="image/png" sizes="512x512" href="/static/icon-512.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<script>
+// The dc runtime loads React/ReactDOM/Babel from unpkg by default; CSP only allows
+// 'self', so point it at the vendored copies (same versions, hashes verified).
+window.__resources = {
+  "https://unpkg.com/react@18.3.1/umd/react.production.min.js": "/static/vendor/react.production.min.js",
+  "https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js": "/static/vendor/react-dom.production.min.js",
+  "https://unpkg.com/@babel/standalone@7.29.0/babel.min.js": "/static/vendor/babel.min.js"
+};
+</script>
 <script src="/static/support.js"></script>
 </head>
 <body>
@@ -17,8 +27,8 @@
 <span style="position:relative;display:flex"><span ref="{{ logoRef }}" style="font:24px/1.6 'Press Start 2P',monospace;animation:{{ logoAnim }}">BANK.</span><span style="position:absolute;inset:-4px -6px;border:2px dashed #E5484D;opacity:0;animation:{{ holeAnim }};pointer-events:none"></span></span>
 <nav style="display:flex;gap:28px;flex-wrap:wrap;flex:1;font:800 20px/1 Nunito,sans-serif"><a href="#personal" style="text-decoration:none">Personal</a><a href="#business" style="text-decoration:none">Business</a><a href="#developers" style="text-decoration:none">Developers</a></nav>
 <div style="display:flex;gap:10px">
-<button onClick="{{ openModal }}" style="font:11px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(3px,3px);box-shadow:none">LOG IN</button>
-<button onClick="{{ openModal }}" style="font:11px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid #191C1F;background:#3DDC84;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-hover="filter:brightness(1.08)" style-active="transform:translate(3px,3px);box-shadow:none">OPEN ACCOUNT</button>
+<button onClick="{{ login }}" style="font:11px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(3px,3px);box-shadow:none">LOG IN</button>
+<button onClick="{{ login }}" style="font:11px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid #191C1F;background:#3DDC84;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-hover="filter:brightness(1.08)" style-active="transform:translate(3px,3px);box-shadow:none">OPEN ACCOUNT</button>
 </div>
 </div>
 {{ logoScene }}
@@ -37,8 +47,8 @@
 <h1 ref="{{ h1Ref }}" style="margin:0;font:clamp(22px,3.4vw,38px)/1.6 'Press Start 2P',monospace;text-wrap:balance">Bank.</h1>
 <p style="margin:0;font:700 17px/1.55 Nunito,sans-serif;color:#6B7075;max-width:480px;text-wrap:pretty">Checking and savings accounts, virtual cards, loans and payroll.</p>
 <div style="display:flex;gap:14px;flex-wrap:wrap">
-<button onClick="{{ openModal }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:14px 20px;border:2px solid #191C1F;background:#3DDC84;box-shadow:4px 4px 0 #191C1F;cursor:pointer;color:#191C1F" style-hover="filter:brightness(1.08)" style-active="transform:translate(4px,4px);box-shadow:none">SIGN IN WITH DISCORD</button>
-<button onClick="{{ openModal }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:14px 20px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:4px 4px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(4px,4px);box-shadow:none">FOR BUSINESS</button>
+<button onClick="{{ login }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:14px 20px;border:2px solid #191C1F;background:#3DDC84;box-shadow:4px 4px 0 #191C1F;cursor:pointer;color:#191C1F" style-hover="filter:brightness(1.08)" style-active="transform:translate(4px,4px);box-shadow:none">SIGN IN WITH DISCORD</button>
+<button onClick="{{ goBusiness }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:14px 20px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:4px 4px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(4px,4px);box-shadow:none">FOR BUSINESS</button>
 </div>
 </div>
 
@@ -482,6 +492,10 @@ class Component extends DCLogic {
       rootRef: this.rootRef, h1Ref: this.h1Ref, balRef: this.balRef, balText: st.balText, cutScene: this.renderCut(),
       modalOpen: st.modalOpen,
       openModal: () => this.setState({ modalOpen: true }),
+      // Discord OAuth, then the console (/accounts) handles the 2FA code. The account is created on
+      // first sign-in, so "open account" and "log in" are the same door.
+      login: () => { location.href = '/auth/discord/login'; },
+      goBusiness: () => { const el = document.getElementById('business'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
       closeModal: () => this.setState({ modalOpen: false }),
       backdropClick: (ev) => { if (ev.target === ev.currentTarget) this.setState({ modalOpen: false }); },
       toggleStart: () => this.setState(s => ({ startOpen: !s.startOpen })),

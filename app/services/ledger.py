@@ -147,6 +147,23 @@ async def reverse_journal(
     ).all()
     if not rows:
         raise LedgerError("unknown journal")
+    # A retry with the same key replays; a second reversal under a different key (an admin
+    # reversing a journal that a failed withdrawal already reversed) would create money.
+    same = (
+        await conn.execute(
+            text("SELECT journal_id FROM journals WHERE idempotency_key = :k"),
+            {"k": idempotency_key},
+        )
+    ).first()
+    if same:
+        return same[0], False
+    prior = (
+        await conn.execute(
+            text("SELECT journal_id FROM journals WHERE reverses = :j"), {"j": journal_id}
+        )
+    ).first()
+    if prior:
+        raise LedgerError(f"journal {journal_id} was already reversed by {prior[0]}")
     return await post_journal(
         conn,
         kind="reversal",

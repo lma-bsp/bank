@@ -6,10 +6,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.auth import Customer, current_customer, get_conn
+from app.auth import Customer, current_customer, get_conn, require_page
 from app.services import lending as svc
 
 router = APIRouter(prefix="/api/loans", tags=["lending"])
+_page = [Depends(require_page("loans"))]  # routes on a page admins can switch off
 
 
 @router.get("/products")
@@ -39,7 +40,7 @@ async def products(conn: AsyncConnection = Depends(get_conn)) -> list[dict]:
     ]
 
 
-@router.get("/score")
+@router.get("/score", dependencies=_page)
 async def score(
     customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
 ) -> dict:
@@ -54,7 +55,7 @@ class Apply(BaseModel):
     repay_account: UUID
 
 
-@router.post("")
+@router.post("", dependencies=_page)
 async def apply(
     body: Apply,
     customer: Customer = Depends(current_customer),
@@ -71,7 +72,7 @@ async def apply(
     )
 
 
-@router.get("")
+@router.get("", dependencies=_page)
 async def my_loans(
     customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
 ) -> list[dict]:
@@ -101,7 +102,7 @@ async def my_loans(
     ]
 
 
-@router.get("/{loan_id}")
+@router.get("/{loan_id}", dependencies=_page)
 async def loan_detail(
     loan_id: UUID,
     customer: Customer = Depends(current_customer),
@@ -143,7 +144,7 @@ async def loan_detail(
     }
 
 
-@router.post("/{loan_id}/payoff")
+@router.post("/{loan_id}/payoff", dependencies=_page)
 async def payoff(
     loan_id: UUID,
     customer: Customer = Depends(current_customer),

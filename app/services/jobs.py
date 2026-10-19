@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.services import accounts as accts
-from app.services import ledger, lending
+from app.services import ledger, lending, notes
 from app.services.audit import audit
 from app.services.ledger import LedgerError, Leg, post_journal
 
@@ -202,6 +202,50 @@ async def post_monthly_interest(conn: AsyncConnection, today: date) -> int:
     return n
 
 
+# --- account fees --------------------------------------------------------------------------
+
+
+async def charge_maintenance_fees(conn: AsyncConnection, today: date) -> int:
+    """Last month's maintenance fee from each account whose product has one, unless the balance
+    at month end met the waiver minimum. One journal per account per month; an account that
+    cannot cover it is retried on later days of the month, never pushed negative."""
+    first = today.replace(day=1)
+    month = (first - timedelta(days=1)).replace(day=1)
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT a.account_id, p.monthly_fee, p.monthly_fee_waive_min FROM accounts a "
+                "JOIN account_products p ON p.kind = a.kind WHERE p.monthly_fee > 0 "
+                "AND a.status='active' AND a.owner_kind IN ('customer','org') "
+                "AND a.created_ts < :t AND NOT EXISTS (SELECT 1 FROM journals j "
+                "  WHERE j.idempotency_key = 'mfee:' || a.account_id || ':' || :m)"
+            ),
+            {"t": day_start(first), "m": f"{month:%Y%m}"},
+        )
+    ).all()
+    income = await accts.system_account(conn, "fee_income")
+    n = 0
+    for aid, fee, waive_min in rows:
+        if (
+            waive_min is not None
+            and await accts.balance_at(conn, aid, day_start(first)) >= waive_min
+        ):
+            continue
+        try:
+            await post_journal(
+                conn,
+                kind="fee",
+                idempotency_key=f"mfee:{aid}:{month:%Y%m}",
+                legs=[Leg(aid, -fee), Leg(income, fee)],
+                memo=f"maintenance fee {month:%B %Y}",
+            )
+        except LedgerError as e:
+            log.warning("maintenance fee skipped for %s: %s", aid, e)
+            continue
+        n += 1
+    return n
+
+
 # --- statements ----------------------------------------------------------------------------
 
 
@@ -292,6 +336,14 @@ async def reconcile(conn: AsyncConnection) -> dict:
     return {"drifted": len(drift), "total": str(total)}
 
 
+async def reconcile_notes(conn: AsyncConnection) -> dict:
+    from app.services import rails
+
+    if "dc_treasury" not in rails.enabled_rails():
+        return {"skipped": "dc off"}
+    return await notes.reconcile(conn, rails.get_rail("dc_treasury"))
+
+
 # --- daily runner --------------------------------------------------------------------------
 
 
@@ -302,9 +354,11 @@ async def run_daily(conn: AsyncConnection, now: datetime) -> dict:
     steps = [
         ("accrue_interest", lambda: accrue_interest(conn, today)),
         ("post_interest", lambda: post_monthly_interest(conn, today)),
+        ("maintenance_fees", lambda: charge_maintenance_fees(conn, today)),
         ("loans", lambda: lending.run_due(conn, now)),
         ("statements", lambda: generate_monthly_statements(conn, today)),
         ("reconcile", lambda: reconcile(conn)),
+        ("note_reconcile", lambda: reconcile_notes(conn)),
     ]
     for name, fn in steps:
         done = (

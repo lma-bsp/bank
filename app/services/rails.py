@@ -43,6 +43,7 @@ class WithdrawResult:
     safe_to_reverse: bool = False
     rail_ref: str | None = None
     error: str | None = None
+    retry_later: bool = False  # nothing was sent (e.g. our own rate limit): leave it queued
 
 
 class Rail(Protocol):
@@ -133,7 +134,7 @@ async def credit_deposit(
     if not inserted:
         return "duplicate"
     try:
-        dest = await accts.resolve_destination(conn, reference or "")
+        dest = await accts.resolve_destination(conn, reference or "", allow_hidden=True)
     except HTTPException:
         return "unmatched"
     return await _post_deposit(conn, rail, external_id, amount, dest)
@@ -170,7 +171,7 @@ async def resolve_unmatched(
     ).first()
     if row is None or row[1] != "unmatched":
         raise HTTPException(409, "not an unmatched deposit")
-    dest = await accts.resolve_destination(conn, destination)
+    dest = await accts.resolve_destination(conn, destination, allow_hidden=True)
     await audit(
         conn,
         actor_kind="customer",
@@ -203,15 +204,31 @@ async def poll_rails() -> int:
                     except Exception:
                         log.exception("routing failed for %s:%s", key, t.external_id)
                         reference = None
-                outcome = await credit_deposit(
-                    conn,
-                    rail=key,
-                    external_id=t.external_id,
-                    amount=t.amount,
-                    reference=reference,
-                    payer=t.payer,
-                    raw=t.raw,
-                )
+                try:
+                    async with conn.begin_nested():
+                        outcome = await credit_deposit(
+                            conn,
+                            rail=key,
+                            external_id=t.external_id,
+                            amount=t.amount,
+                            reference=reference,
+                            payer=t.payer,
+                            raw=t.raw,
+                        )
+                except Exception:
+                    # One bad credit (a frozen destination, say) must not roll back the whole
+                    # poll and stall every other deposit: park it for a person instead.
+                    log.exception("crediting %s:%s failed; parked", key, t.external_id)
+                    async with conn.begin_nested():
+                        outcome = await credit_deposit(
+                            conn,
+                            rail=key,
+                            external_id=t.external_id,
+                            amount=t.amount,
+                            reference=None,
+                            payer=t.payer,
+                            raw=t.raw,
+                        )
                 if outcome == "credited":
                     n += 1
             await conn.execute(
@@ -228,9 +245,15 @@ async def poll_rails() -> int:
 
 
 async def execute_withdrawal(conn: AsyncConnection, customer_id: UUID, p: dict) -> dict:
+    """p["purpose"] is 'withdrawal' (the default) or 'balance_note' (the weekly 0.01 statement:
+    no fee and no min/max, but otherwise the same checks)."""
+    from app import notecodec
+    from app.services import notes, settings_admin
+
     account_id, amount = UUID(p["account_id"]), accts.money(p["amount"])
+    purpose = p.get("purpose", "withdrawal")
     await accts.require(conn, customer_id, account_id, "pay")
-    get_rail(p["rail"])
+    rail = get_rail(p["rail"])
     wid = UUID(p["withdrawal_id"]) if p.get("withdrawal_id") else uuid4()
     existing = (
         await conn.execute(
@@ -239,13 +262,24 @@ async def execute_withdrawal(conn: AsyncConnection, customer_id: UUID, p: dict) 
     ).first()
     if existing:
         return {"withdrawal_id": str(wid), "status": existing[0], "replayed": True}
-    limit = (
-        await conn.execute(
-            text("SELECT daily_out_limit FROM accounts WHERE account_id=:a"), {"a": account_id}
-        )
-    ).scalar()
-    if limit is not None and await accts.spent_today(conn, account_id) + amount > limit:
-        raise HTTPException(429, "daily outgoing limit reached")
+    # Re-checked here, not only at request time: the method may have changed during step-up.
+    method = await settings_admin.get_method(conn, p["rail"])
+    if purpose == "balance_note":
+        if not method["enabled"]:
+            raise HTTPException(409, "this withdrawal method is unavailable")
+        fee = Decimal(0)
+    else:
+        settings_admin.check_method(method, amount)
+        fee = settings_admin.fee(amount, method["fee_flat"], method["fee_pct"])
+    # A balance note that does not fit one memo goes out as extra 0.01 payouts, paid by the
+    # customer like the rest, so they count everywhere the amount does.
+    note_on = notes.enabled(rail)
+    try:
+        n_parts = await notes.parts_needed(conn, customer_id) if note_on else 1
+    except notecodec.NoteError as e:
+        raise HTTPException(409, "too many accounts for a balance note, contact support") from e
+    extra = notes.PART_AMOUNT * (n_parts - 1)
+    await require_funds(conn, account_id, amount + fee + extra)
     if getattr(get_rail(p["rail"]), "requires_backing", False):
         # Real money leaves only up to what real money brought in through this rail. Balances
         # created inside the bank (loans, interest, test deposits) cannot be cashed out of a
@@ -253,47 +287,119 @@ async def execute_withdrawal(conn: AsyncConnection, customer_id: UUID, p: dict) 
         await conn.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"backing:{p['rail']}"}
         )
-        if amount > await rail_backing(conn, p["rail"]):
+        if amount + extra > await rail_backing(conn, p["rail"]):
             raise HTTPException(
                 409, "this withdrawal method is temporarily limited, contact support"
             )
     sink = await accts.system_account(conn, "clearing_outbound")
+    # The fee rides in the same journal, so a failed or refunded withdrawal returns it too.
+    legs = [Leg(account_id, -amount - fee), Leg(sink, amount)]
+    if fee > 0:
+        legs.append(Leg(await accts.system_account(conn, "fee_income"), fee))
     try:
         jid, _ = await post_journal(
             conn,
             kind="withdrawal",
             idempotency_key=f"wd:{wid}",
-            legs=[Leg(account_id, -amount), Leg(sink, amount)],
+            legs=legs,
             memo=f"withdrawal via {p['rail']}",
         )
+        part_journals = []
+        for k in range(1, n_parts):
+            pj, _ = await post_journal(
+                conn,
+                kind="withdrawal",
+                idempotency_key=f"wd:{notes.part_id(wid, k)}",
+                legs=[Leg(account_id, -notes.PART_AMOUNT), Leg(sink, notes.PART_AMOUNT)],
+                memo=f"balance note part {k + 1}/{n_parts}",
+            )
+            part_journals.append(pj)
     except Exception as e:
         if type(e).__name__ == "InsufficientFunds":
-            raise HTTPException(400, "insufficient funds") from e
+            raise HTTPException(400, "not enough money in this account") from e
         raise
-    await conn.execute(
-        text(
-            "INSERT INTO withdrawals (withdrawal_id, customer_id, account_id, rail, destination, "
-            "amount, journal_id) VALUES (:w,:c,:a,:r,:d,:m,:j)"
-        ),
-        {
-            "w": wid,
-            "c": customer_id,
-            "a": account_id,
-            "r": p["rail"],
-            "d": p["destination"],
-            "m": amount,
-            "j": jid,
-        },
+    # Checked after posting, under the balance row lock the journal took: a concurrent request
+    # waits for this one to commit and then counts it, so the limit holds under a race.
+    await accts.check_daily_limit(conn, account_id)
+    # After every debit above, in the same transaction: the note shows balances as they now are.
+    note_ts, memos = (
+        await notes.snapshot(conn, customer_id, p["destination"]) if note_on else (None, [None])
     )
+    if len(memos) != n_parts:  # an account was opened or closed meanwhile
+        raise HTTPException(409, "your accounts changed while withdrawing, please try again")
+    rows = [(wid, None, amount, fee, jid, purpose)] + [
+        (
+            notes.part_id(wid, k),
+            wid,
+            notes.PART_AMOUNT,
+            Decimal(0),
+            part_journals[k - 1],
+            "note_part",
+        )
+        for k in range(1, n_parts)
+    ]
+    for (rid, parent, amt, f, j, purp), memo in zip(rows, memos, strict=True):
+        await conn.execute(
+            text(
+                "INSERT INTO withdrawals (withdrawal_id, customer_id, account_id, rail, "
+                "destination, amount, fee, journal_id, purpose, memo, note_ts, parent_id) "
+                "VALUES (:w,:c,:a,:r,:d,:m,:f,:j,:p,:memo,:nt,:parent)"
+            ),
+            {
+                "w": rid,
+                "c": customer_id,
+                "a": account_id,
+                "r": p["rail"],
+                "d": p["destination"],
+                "m": amt,
+                "f": f,
+                "j": j,
+                "p": purp,
+                "memo": memo,
+                "nt": note_ts,
+                "parent": parent,
+            },
+        )
     await audit(
         conn,
         actor_kind="customer",
         actor_id=str(customer_id),
         action="withdrawal.requested",
         target=str(wid),
-        detail={"amount": str(amount), "rail": p["rail"]},
+        detail={
+            "amount": str(amount),
+            "fee": str(fee),
+            "rail": p["rail"],
+            "purpose": purpose,
+            "note_parts": n_parts if note_on else 0,
+        },
     )
-    return {"withdrawal_id": str(wid), "status": "processing"}
+    return {
+        "withdrawal_id": str(wid),
+        "status": "processing",
+        "fee": str(fee),
+        "note_charge": str(extra),
+    }
+
+
+async def require_funds(conn: AsyncConnection, account_id: UUID, total: Decimal) -> None:
+    """Refuse a withdrawal the account cannot cover (amount plus fee). Checked before the rail's
+    backing so a customer short of money is told that, not that the method is limited. The
+    ledger re-checks under lock when the journal posts."""
+    available, allow_negative = (
+        await conn.execute(
+            text(
+                "SELECT COALESCE(b.balance,0) - COALESCE(b.held,0) + a.overdraft_limit, "
+                "a.allow_negative FROM accounts a LEFT JOIN account_balances b USING (account_id) "
+                "WHERE a.account_id=:a"
+            ),
+            {"a": account_id},
+        )
+    ).one()
+    if not allow_negative and total > available:
+        raise HTTPException(
+            400, f"not enough money: {max(available, Decimal(0)):.2f} available in this account"
+        )
 
 
 async def rail_backing(conn: AsyncConnection, rail: str) -> Decimal:
@@ -338,7 +444,7 @@ async def process_withdrawals(limit: int = 20) -> int:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT rail, destination, amount, journal_id FROM withdrawals "
+                        "SELECT rail, destination, amount, journal_id, memo FROM withdrawals "
                         "WHERE withdrawal_id=:w AND status='processing' FOR UPDATE SKIP LOCKED"
                     ),
                     {"w": wid},
@@ -348,12 +454,14 @@ async def process_withdrawals(limit: int = 20) -> int:
                 continue
             try:
                 res = await get_rail(row[0]).withdraw(
-                    row[1], row[2], f"bank-wd-{wid}", "bank withdrawal"
+                    row[1], row[2], f"bank-wd-{wid}", row[4] or "bank withdrawal"
                 )
             except Exception as e:  # unknown outcome: never refund automatically
                 res = WithdrawResult(
                     ok=False, safe_to_reverse=False, error=f"{type(e).__name__}: {e}"
                 )
+            if res.retry_later:
+                break  # stays 'processing'; the next tick tries again
             if res.ok:
                 await conn.execute(
                     text(

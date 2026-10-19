@@ -22,9 +22,39 @@ CODE_TTL_SECONDS = 300
 MAX_ATTEMPTS = 5
 RESEND_WINDOW_SECONDS = 600
 MAX_RESENDS_PER_WINDOW = 3
+# Admins confirm every sensitive action with a fresh code, so a working session mints codes
+# far faster than a customer resending a login code does.
+ADMIN_MAX_RESENDS_PER_WINDOW = 30
 
 LOGIN = "login"
-STEP_UP = ("transfer", "withdrawal", "invoice", "minecraft_unlink")
+STEP_UP = (
+    "transfer",
+    "withdrawal",
+    "invoice",
+    "minecraft_unlink",
+    "account_close",
+    "schedule",
+    "checkout",
+)
+ADMIN_ACTION = "admin_action"  # confirmed through headers on the retried request, never /confirm
+
+
+async def check_budget(conn: AsyncConnection, customer_id, purpose: str) -> None:
+    """At most MAX_RESENDS_PER_WINDOW codes per purpose per window (ADMIN_MAX_RESENDS_PER_WINDOW
+    for admin actions), counting fresh challenges too: an attacker with a session could otherwise
+    mint unlimited codes to guess at (and flood the victim's DMs)."""
+    recent = (
+        await conn.execute(
+            text(
+                "SELECT count(*) FROM twofa_challenges WHERE customer_id = :c AND purpose = :p "
+                "AND created_ts >= now() - make_interval(secs => :w)"
+            ),
+            {"c": customer_id, "p": purpose, "w": RESEND_WINDOW_SECONDS},
+        )
+    ).scalar_one()
+    cap = ADMIN_MAX_RESENDS_PER_WINDOW if purpose == ADMIN_ACTION else MAX_RESENDS_PER_WINDOW
+    if recent >= cap:
+        raise HTTPException(429, "resend_rate_limit")
 
 
 @dataclass(frozen=True)
@@ -74,6 +104,7 @@ async def issue(
 ) -> tuple[str | None, str]:
     """Store a challenge and DM its code. Returns (challenge_id, delivery status); on anything
     but DELIVERED the challenge is deleted again and the id is None (fail closed)."""
+    await check_budget(conn, customer_id, purpose)
     challenge_id = secrets.token_urlsafe(32)
     code = f"{secrets.randbelow(10**CODE_LENGTH):0{CODE_LENGTH}d}"
     await conn.execute(
@@ -127,18 +158,7 @@ async def resend(
     ).first()
     if row is None or row[2] not in purposes or (customer_id and row[0] != customer_id):
         raise HTTPException(404, "unknown")
-    recent = (
-        await conn.execute(
-            text(
-                "SELECT count(*) FROM twofa_challenges WHERE customer_id = :c AND purpose = :p "
-                "AND created_ts >= now() - make_interval(secs => :w)"
-            ),
-            {"c": row[0], "p": row[2], "w": RESEND_WINDOW_SECONDS},
-        )
-    ).scalar_one()
-    if recent >= MAX_RESENDS_PER_WINDOW:
-        raise HTTPException(429, "resend_rate_limit")
-    new_id, status = await issue(
+    new_id, status = await issue(  # issue() enforces the per-window budget
         conn,
         customer_id=row[0],
         discord_id=row[1],

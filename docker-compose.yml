@@ -5,7 +5,10 @@ x-app: &app
   restart: unless-stopped
   env_file: .env
   environment:
-    BANK_DATABASE_URL: postgresql+asyncpg://bank:${BANK_DB_PASSWORD:?set BANK_DB_PASSWORD in .env}@postgres:5432/bank
+    # Runtime role: rows only, no ownership (see db.ensure_app_role). The owner URL is used just
+    # to replay migrations and maintain that role.
+    BANK_DATABASE_URL: postgresql+asyncpg://bank_app:${BANK_APP_DB_PASSWORD:?set BANK_APP_DB_PASSWORD in .env}@postgres:5432/bank
+    BANK_DATABASE_URL_ADMIN: postgresql+asyncpg://bank:${BANK_DB_PASSWORD:?set BANK_DB_PASSWORD in .env}@postgres:5432/bank
   depends_on:
     postgres: {condition: service_healthy}
   logging: &log {driver: json-file, options: {max-size: "20m", max-file: "5"}}

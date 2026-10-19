@@ -11,19 +11,20 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app import ratelimit
-from app.auth import Customer, current_customer, get_conn
+from app.auth import Customer, current_customer, get_conn, require_page
 from app.config import settings
 from app.security import verify_signature
 from app.services import accounts as accts
 from app.services import dc_treasury as dc
-from app.services import rails
+from app.services import notes, rails, settings_admin
 
 router = APIRouter(tags=["rails"])
 
 
 @router.get("/api/rails")
-async def list_rails() -> list[str]:
-    return rails.enabled_rails()
+async def list_rails(conn: AsyncConnection = Depends(get_conn)) -> list[dict]:
+    """Withdrawal methods customers can use right now."""
+    return [m for m in await settings_admin.list_methods(conn) if m.pop("enabled")]
 
 
 class WithdrawIn(BaseModel):
@@ -36,11 +37,16 @@ class WithdrawIn(BaseModel):
 @router.post("/api/withdrawals")
 async def withdraw(
     body: WithdrawIn,
-    customer: Customer = Depends(current_customer),
+    customer: Customer = Depends(require_page("withdraw")),
     conn: AsyncConnection = Depends(get_conn),
 ):
     await accts.require(conn, customer.customer_id, body.account_id, "pay")
     rail = rails.get_rail(body.rail)
+    # Refuse before step-up so nobody is DM'd a code for a withdrawal that cannot happen.
+    method = await settings_admin.get_method(conn, body.rail)
+    settings_admin.check_method(method, body.amount)
+    fee = settings_admin.fee(body.amount, method["fee_flat"], method["fee_pct"])
+    await rails.require_funds(conn, body.account_id, body.amount + fee)
     destination = body.destination
     if getattr(rail, "uses_linked_minecraft", False):
         # Payouts go only to the customer's own verified Minecraft account, never to a
@@ -48,10 +54,6 @@ async def withdraw(
         link = await dc.linked_uuid(conn, customer.customer_id)
         if link is None:
             raise HTTPException(409, "link your Minecraft account first (Security tab)")
-        wait = dc.cooldown_remaining(link[1])
-        if wait.total_seconds() > 0:
-            hours = int(wait.total_seconds() // 3600) + 1
-            raise HTTPException(403, f"newly linked accounts can be paid out in about {hours}h")
         destination = link[0]
     payload = {
         "account_id": str(body.account_id),
@@ -60,6 +62,20 @@ async def withdraw(
         "amount": str(body.amount),
         "withdrawal_id": str(uuid4()),
     }
+    # Org money above the org's threshold waits for a second member, as a transfer would.
+    from app.services import business
+
+    payload["idem"] = payload["withdrawal_id"]
+    held = await business.maybe_queue_for_approval(
+        conn,
+        customer=customer,
+        from_account=body.account_id,
+        amount=body.amount,
+        kind="withdrawal",
+        payload=payload,
+    )
+    if held:
+        return JSONResponse({"status": "pending_approval", "action_id": str(held)}, status_code=202)
     if accts.needs_step_up(body.amount):
         to = (
             "your linked Minecraft account"
@@ -86,8 +102,8 @@ async def my_withdrawals(
     rows = (
         await conn.execute(
             text(
-                "SELECT withdrawal_id, rail, destination, amount, status, created_ts FROM withdrawals "
-                "WHERE customer_id=:c ORDER BY created_ts DESC LIMIT 50"
+                "SELECT withdrawal_id, rail, destination, amount, status, created_ts, fee "
+                "FROM withdrawals WHERE customer_id=:c ORDER BY created_ts DESC LIMIT 50"
             ),
             {"c": customer.customer_id},
         )
@@ -100,6 +116,7 @@ async def my_withdrawals(
             "amount": str(r[3]),
             "status": r[4],
             "created": r[5].isoformat(),
+            "fee": str(r[6]),
         }
         for r in rows
     ]
@@ -110,7 +127,12 @@ async def my_withdrawals(
 
 async def partner(request: Request, conn: AsyncConnection = Depends(get_conn)):
     """HMAC auth: X-Rail-Client, X-Rail-Timestamp, X-Rail-Signature over `timestamp.body`
-    (GET requests sign the raw query string)."""
+    (GET requests sign the raw query string). A signature is accepted once: a captured request
+    cannot be replayed inside the timestamp window."""
+    from app.auth import client_ip
+
+    # Failed attempts are throttled per source address before any secret is compared.
+    ratelimit.hit(f"railauth:{client_ip(request)}", limit=60)
     cid = request.headers.get("x-rail-client", "")
     row = (
         await conn.execute(
@@ -119,18 +141,28 @@ async def partner(request: Request, conn: AsyncConnection = Depends(get_conn)):
         )
     ).first()
     body = await request.body() if request.method != "GET" else request.url.query.encode()
+    signature = request.headers.get("x-rail-signature", "")
     ok = (
         row is not None
         and row[2]
-        and verify_signature(
-            row[0],
-            body,
-            request.headers.get("x-rail-timestamp", ""),
-            request.headers.get("x-rail-signature", ""),
-        )
+        and verify_signature(row[0], body, request.headers.get("x-rail-timestamp", ""), signature)
     )
     if not ok:
         raise HTTPException(401, "bad signature")
+    fresh = (
+        await conn.execute(
+            text(
+                "INSERT INTO rail_request_log (client_id, signature) VALUES (:c, :s) "
+                "ON CONFLICT DO NOTHING RETURNING 1"
+            ),
+            {"c": cid, "s": signature},
+        )
+    ).first()
+    if not fresh:
+        raise HTTPException(401, "replayed request")
+    await conn.execute(
+        text("DELETE FROM rail_request_log WHERE seen_ts < now() - interval '15 minutes'")
+    )
     ratelimit.hit(f"rail:{cid}", limit=300)
     return {"client_id": cid, "account_id": row[1]}
 
@@ -158,7 +190,8 @@ async def rail_transactions(
         await conn.execute(
             text(
                 "SELECT p.posting_id, p.amount, j.memo, j.kind, j.created_ts, j.journal_id, "
-                "(SELECT string_agg(COALESCE(c.handle, a2.number, a2.kind), ',') FROM postings p2 "
+                "(SELECT string_agg(COALESCE(CASE WHEN c.visible THEN c.handle END, "
+                "  CASE WHEN c.customer_id IS NULL THEN a2.number ELSE 'private' END, a2.kind), ',') FROM postings p2 "
                 " JOIN accounts a2 ON a2.account_id = p2.account_id "
                 " LEFT JOIN customers c ON a2.owner_kind='customer' AND a2.owner_id = CAST(c.customer_id AS text) "
                 " WHERE p2.journal_id = j.journal_id AND p2.account_id <> p.account_id) "
@@ -194,14 +227,22 @@ class PayoutIn(BaseModel):
 async def rail_payout(
     body: PayoutIn, p: dict = Depends(partner), conn: AsyncConnection = Depends(get_conn)
 ):
+    from app.security import sha256_hex
+
+    request_hash = sha256_hex(f"{body.destination}|{accts.money(body.amount)}|{body.note or ''}")
     prior = (
         await conn.execute(
-            text("SELECT response FROM partner_payouts WHERE client_id=:c AND idem_key=:k"),
+            text(
+                "SELECT response, request_hash FROM partner_payouts "
+                "WHERE client_id=:c AND idem_key=:k"
+            ),
             {"c": p["client_id"], "k": body.idempotency_key},
         )
-    ).scalar()
+    ).first()
     if prior:
-        return {**prior, "replayed": True}
+        if prior[1] is not None and prior[1] != request_hash:
+            raise HTTPException(422, "idempotency key was already used for a different payout")
+        return {**prior[0], "replayed": True}
     dest = await accts.resolve_destination(conn, body.destination)
     r = await accts.transfer(
         conn,
@@ -217,10 +258,10 @@ async def rail_payout(
     resp = {"status": "posted", "journal_id": str(r.journal_id)}
     await conn.execute(
         text(
-            "INSERT INTO partner_payouts (client_id, idem_key, response) VALUES (:c,:k,CAST(:r AS jsonb)) "
-            "ON CONFLICT DO NOTHING"
+            "INSERT INTO partner_payouts (client_id, idem_key, response, request_hash) "
+            "VALUES (:c,:k,CAST(:r AS jsonb),:h) ON CONFLICT DO NOTHING"
         ),
-        {"c": p["client_id"], "k": body.idempotency_key, "r": json.dumps(resp)},
+        {"c": p["client_id"], "k": body.idempotency_key, "r": json.dumps(resp), "h": request_hash},
     )
     return resp
 
@@ -240,19 +281,18 @@ async def link_status(
                 {"c": customer.customer_id},
             )
         ).scalar()
-        wait = dc.cooldown_remaining(link[1])
         return {
             "linked": True,
             "username": name,
             "uuid": link[0],
-            "payout_ready": wait.total_seconds() <= 0,
-            "payout_wait_hours": round(wait.total_seconds() / 3600, 1),
+            **dc.deposit_info(),
+            "notes": bool(settings.note_key),
         }
     pending = (
         await conn.execute(
             text(
-                "SELECT amount, expires_ts FROM minecraft_link_challenges WHERE customer_id=:c "
-                "AND status='pending' AND expires_ts > now()"
+                "SELECT amount, expires_ts, mc_username FROM minecraft_link_challenges "
+                "WHERE customer_id=:c AND status='pending' AND expires_ts > now()"
             ),
             {"c": customer.customer_id},
         )
@@ -260,17 +300,39 @@ async def link_status(
     return {
         "linked": False,
         "enabled": "dc_treasury" in rails.enabled_rails(),
-        "pending": dc._challenge(pending[0], pending[1]) if pending else None,
+        "pending": dc._challenge(pending[0], pending[1], pending[2]) if pending else None,
+        **dc.deposit_info(),
     }
+
+
+class LinkIn(BaseModel):
+    username: str = Field(min_length=3, max_length=16, description="your Minecraft username")
 
 
 @router.post("/api/minecraft/link")
 async def link_start(
-    customer: Customer = Depends(current_customer), conn: AsyncConnection = Depends(get_conn)
+    body: LinkIn,
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
     if "dc_treasury" not in rails.enabled_rails():
         raise HTTPException(409, "DC Treasury is not connected yet")
-    return await dc.start_link(conn, customer)
+    return await dc.start_link(conn, customer, body.username)
+
+
+class NoteIn(BaseModel):
+    memos: list[str] = Field(min_length=1, max_length=15)
+
+
+@router.post("/api/notes/decode")
+async def decode_note(
+    body: NoteIn,
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    """A player pastes the memo(s) of a bank payout they got in-game and sees what it recorded."""
+    ratelimit.hit(f"notes:{customer.customer_id}", limit=30)
+    return await notes.decode_for(conn, customer.customer_id, body.memos)
 
 
 @router.post("/api/minecraft/unlink")

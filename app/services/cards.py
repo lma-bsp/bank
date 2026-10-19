@@ -1,5 +1,6 @@
 """Virtual debit cards and merchant-side payment operations."""
 
+import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app import db
+from app.config import settings
 from app.security import sha256_hex
 from app.services import accounts as accts
 from app.services import business as biz
@@ -33,8 +35,53 @@ def luhn_check_digit(partial: str) -> str:
     return str((10 - total % 10) % 10)
 
 
+def _key() -> bytes:
+    """BANK_CARD_KEY. Without it no card can be issued or charged (fail closed)."""
+    import base64
+
+    if not settings.card_key:
+        raise HTTPException(503, "cards are not configured on this server")
+    raw = base64.urlsafe_b64decode(settings.card_key + "=" * (-len(settings.card_key) % 4))
+    if len(raw) < 32:
+        raise HTTPException(503, "cards are not configured on this server")
+    return raw
+
+
+def pan_hash(pan: str) -> str:
+    """Keyed, so a copy of the database cannot be searched for card numbers."""
+    return hmac.new(_key(), b"pan:" + pan.encode(), hashlib.sha256).hexdigest()
+
+
 def _cvv_hash(pan: str, cvv: str) -> str:
-    return sha256_hex(f"{pan}:{cvv}")
+    """Keyed: a CVV has only a thousand values, so an unkeyed hash is no protection at all."""
+    return "v2:" + hmac.new(_key(), f"cvv:{pan}:{cvv}".encode(), hashlib.sha256).hexdigest()
+
+
+def _cvv_matches(stored: str, pan: str, cvv: str) -> bool:
+    if stored.startswith("v2:"):
+        return hmac.compare_digest(stored, _cvv_hash(pan, cvv))
+    return hmac.compare_digest(stored, sha256_hex(f"{pan}:{cvv}"))  # cards from before the key
+
+
+async def backfill_pan_hashes() -> int:
+    """Convert cards issued before BANK_CARD_KEY existed: hash the number, clear the plaintext.
+    Runs at boot; a no-op once done or while the key is unset."""
+    if not settings.card_key:
+        return 0
+    n = 0
+    async with db.engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT card_id, pan FROM cards WHERE pan IS NOT NULL FOR UPDATE SKIP LOCKED")
+            )
+        ).all()
+        for card_id, pan in rows:
+            await conn.execute(
+                text("UPDATE cards SET pan_hash=:h, pan=NULL WHERE card_id=:c"),
+                {"h": pan_hash(pan), "c": card_id},
+            )
+            n += 1
+    return n
 
 
 async def issue_card(conn, customer, account_id: UUID, label: str, per_txn, daily) -> dict:
@@ -62,16 +109,17 @@ async def issue_card(conn, customer, account_id: UUID, label: str, per_txn, dail
         row = (
             await conn.execute(
                 text(
-                    "INSERT INTO cards (customer_id, account_id, label, pan, last4, cvv_hash, "
+                    "INSERT INTO cards (customer_id, account_id, label, pan_hash, last4, cvv_hash, "
                     "exp_month, exp_year, per_txn_limit, daily_limit) "
-                    "VALUES (:c,:a,:l,:p,:l4,:h,:m,:y,:pt,:d) ON CONFLICT (pan) DO NOTHING "
+                    "VALUES (:c,:a,:l,:p,:l4,:h,:m,:y,:pt,:d) "
+                    "ON CONFLICT (pan_hash) WHERE pan_hash IS NOT NULL DO NOTHING "
                     "RETURNING card_id"
                 ),
                 {
                     "c": customer.customer_id,
                     "a": account_id,
                     "l": label,
-                    "p": pan,
+                    "p": pan_hash(pan),
                     "l4": pan[-4:],
                     "h": _cvv_hash(pan, cvv),
                     "m": now.month,
@@ -140,9 +188,9 @@ async def authorize(
         await conn.execute(
             text(
                 "SELECT card_id, account_id, cvv_hash, exp_month, exp_year, status, per_txn_limit, "
-                "daily_limit FROM cards WHERE pan=:p"
+                "daily_limit FROM cards WHERE pan_hash=:p"
             ),
-            {"p": pan},
+            {"p": pan_hash(pan)},
         )
     ).first()
     # identical failure for unknown card / bad cvv / bad expiry so numbers cannot be probed
@@ -150,7 +198,7 @@ async def authorize(
         raise decline()
     if card[5] != "active":
         raise decline()
-    if not hmac.compare_digest(card[2], _cvv_hash(pan, cvv)):
+    if not _cvv_matches(card[2], pan, cvv):
         await _record_cvv_failure(card[0])
         raise decline()
     now = datetime.now(UTC)
@@ -158,7 +206,13 @@ async def authorize(
         raise decline()
     if card[6] is not None and amount > card[6]:
         raise decline("over_limit")
+    try:
+        await place_hold(conn, card[1], amount)
+    except InsufficientFunds as e:
+        raise decline("insufficient_funds") from e
     if card[7] is not None:
+        # Under the funding account's row lock (place_hold took it), so a concurrent charge on
+        # this card waits and then counts this one: the daily limit holds under a race.
         used = (
             await conn.execute(
                 text(
@@ -171,10 +225,6 @@ async def authorize(
         ).scalar_one()
         if used + amount > card[7]:
             raise decline("over_limit")
-    try:
-        await place_hold(conn, card[1], amount)
-    except InsufficientFunds as e:
-        raise decline("insufficient_funds") from e
     aid = (
         await conn.execute(
             text(

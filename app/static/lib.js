@@ -21,6 +21,7 @@ export async function api(path, { method, body, headers } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 202 && data.status === 'step_up_required' && data.retry) return retryWithCode(path, { method, body, headers }, data.challenge_id);
   if (r.status === 202 && data.status === 'step_up_required') return stepUp(data.challenge_id);
   if (!r.ok) {
     const d = data.detail;
@@ -59,12 +60,26 @@ async function stepUp(challenge_id) {
     }
   }
 }
+// Admin actions: the code travels as headers on a repeat of the very same request.
+async function retryWithCode(path, opts, challenge_id) {
+  let note = '';
+  for (;;) {
+    const code = prompt(`${note}This action needs confirmation. We sent a code to your Discord DMs. Enter the 6 digits:`);
+    if (code === null) throw new Error('cancelled');
+    try {
+      return await api(path, { ...opts, headers: { ...(opts.headers || {}), 'x-step-up-challenge': challenge_id, 'x-step-up-code': code.replace(/\D/g, '') } });
+    } catch (e) {
+      if (e.message !== 'bad_code') throw new Error(twofaError(e.message));
+      note = twofaError(e.message) + ' ';
+    }
+  }
+}
 let msgEl;
 export function setMsgEl(el) { msgEl = el; }
 export function say(text, good) { if (!msgEl) return; msgEl.textContent = text || ''; msgEl.className = good ? 'good' : 'err'; }
 export async function run(fn, okText) {
   try { say(''); const r = await fn(); if (okText) say(okText, true); return r; }
-  catch (e) { say(e.message); }
+  catch (e) { say(twofaError(e.message)); }
 }
 export function table(cols, rows) {
   return h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.n ? 'n' : '' }, c.t)))),
