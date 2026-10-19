@@ -203,14 +203,7 @@ async def record_exchange_move(conn: AsyncConnection, tx: RailTx) -> str:
         ).scalar()
         if status != "parked":
             return "duplicate"
-    from app.services.partners import EXCHANGE_CLIENT_ID
-
-    acct = (
-        await conn.execute(
-            text("SELECT account_id FROM rail_clients WHERE client_id=:c"),
-            {"c": EXCHANGE_CLIENT_ID},
-        )
-    ).scalar()
+    acct = await _exchange_account(conn)
     if acct is None:
         log.error("exchange move %s parked: no exchange rail client", tx.external_id)
         return "parked"
@@ -242,6 +235,117 @@ async def record_exchange_move(conn: AsyncConnection, tx: RailTx) -> str:
         {"j": jid, "r": EXCHANGE_RAIL, "e": tx.external_id},
     )
     return "exchange"
+
+
+async def _exchange_account(conn: AsyncConnection) -> UUID | None:
+    from app.services.partners import EXCHANGE_CLIENT_ID
+
+    return (
+        await conn.execute(
+            text("SELECT account_id FROM rail_clients WHERE client_id=:c"),
+            {"c": EXCHANGE_CLIENT_ID},
+        )
+    ).scalar()
+
+
+async def exchange_opening(conn: AsyncConnection, items: list[dict], rail: str) -> dict:
+    """Set the Exchange's account from the shared firm's full DC history (`items`, any order):
+
+    * opening balance = everything in the firm before the bank's first credited deposit on
+      `rail` (all of it was the Exchange's), posted once;
+    * from then on, only the Exchange's own moves (record_exchange_move);
+    * moves before that point recorded one by one by an earlier backfill are superseded by the
+      opening balance and undone in one correcting journal.
+
+    Idempotent: every journal has a fixed key and recorded moves are never posted twice."""
+    first = (
+        await conn.execute(
+            text(
+                "SELECT external_id, CAST(raw->>'postingId' AS bigint) FROM rail_transactions "
+                "WHERE rail=:r AND direction='in' AND status='credited' "
+                "AND raw->>'postingId' IS NOT NULL "
+                "ORDER BY CAST(raw->>'postingId' AS bigint) LIMIT 1"
+            ),
+            {"r": rail},
+        )
+    ).first()
+    if first is None:
+        raise ValueError("the bank has no credited deposit on this rail yet")
+    first_txn, t0 = first
+    acct = await _exchange_account(conn)
+    if acct is None:
+        raise ValueError("no exchange rail client: run ensure-exchange first")
+    before = [i for i in items if int(i["postingId"]) < t0]
+    opening = accts.money(sum((Decimal(str(i["amount"])) for i in before), Decimal(0)))
+
+    # undo earlier one-by-one records of pre-launch moves (now inside the opening balance)
+    stale = (
+        await conn.execute(
+            text(
+                "SELECT external_id, direction, amount FROM rail_transactions WHERE rail=:r "
+                "AND status='credited' AND CAST(raw->>'postingId' AS bigint) < :t FOR UPDATE"
+            ),
+            {"r": EXCHANGE_RAIL, "t": t0},
+        )
+    ).all()
+    undone = Decimal(0)
+    if stale:
+        net_in = sum((a for _, d, a in stale if d == "in"), Decimal(0))
+        net_out = sum((a for _, d, a in stale if d == "out"), Decimal(0))
+        cin = await accts.system_account(conn, "clearing_inbound")
+        cout = await accts.system_account(conn, "clearing_outbound")
+        legs = [Leg(acct, net_out - net_in)]
+        legs += [Leg(cin, net_in)] if net_in else []
+        legs += [Leg(cout, -net_out)] if net_out else []
+        await post_journal(
+            conn,
+            kind="adjustment",
+            idempotency_key=f"exchange:supersede:{t0}:{len(stale)}",
+            legs=[leg for leg in legs if leg.amount],
+            memo=f"Undo {len(stale)} pre-launch Exchange moves (replaced by its opening balance)",
+            allow_overdraw=True,
+        )
+        await conn.execute(
+            text(
+                "UPDATE rail_transactions SET status='superseded' WHERE rail=:r "
+                "AND external_id = ANY(:ids)"
+            ),
+            {"r": EXCHANGE_RAIL, "ids": [e for e, _, _ in stale]},
+        )
+        undone = net_in - net_out
+
+    src = await accts.system_account(conn, "clearing_inbound")
+    _, opened = await post_journal(
+        conn,
+        kind="opening_balance",
+        idempotency_key=f"exchange:opening:{t0}",
+        legs=[Leg(src, -opening), Leg(acct, opening)],
+        memo=f"Exchange opening balance: TSEGovtBank holdings before the bank's first deposit "
+        f"(DC txn {first_txn})",
+        allow_overdraw=True,
+    )
+
+    counts = {"exchange": 0, "parked": 0, "duplicate": 0}
+    from app.services.dc_treasury import exchange_move
+
+    for it in sorted(items, key=lambda i: int(i["postingId"])):
+        if int(it["postingId"]) > t0 and (m := exchange_move(it)) is not None:
+            counts[await record_exchange_move(conn, m)] += 1
+    balance = (
+        await conn.execute(
+            text("SELECT COALESCE((SELECT balance FROM account_balances WHERE account_id=:a), 0)"),
+            {"a": acct},
+        )
+    ).scalar_one()
+    return {
+        "first_deposit_txn": first_txn,
+        "opening": str(opening),
+        "opening_posted": opened,
+        "superseded": len(stale),
+        "superseded_net": str(undone),
+        **counts,
+        "balance": str(balance),
+    }
 
 
 async def resolve_unmatched(

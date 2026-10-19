@@ -153,8 +153,9 @@ Because those funds belong to the Exchange's reserves, the bank enforces these i
   DC txn posts once (`rail_transactions` rail `dc_exchange`); they never count toward
   `rail_backing`, so customers can never withdraw the Exchange's money. A move that cannot post
   (no client yet, frozen account) stays `parked` and is retried while in the overlap window.
-  History before the poller saw it: `docker compose exec api python -m app.cli backfill-exchange`
-  (safe to re-run).
+* **Exchange opening balance:** everything in TSEGovtBank before the bank's first credited deposit
+  was the Exchange's. `docker compose exec api python -m app.cli backfill-exchange` posts that as
+  one opening-balance journal, plus its own moves since (safe to re-run; `rails.exchange_opening`).
 * **Foreign traffic is skipped:** other payments whose memo starts with
   `BANK_DC_IGNORE_MEMO_PREFIXES` (default `Auto-sweep`) or come from `BANK_DC_IGNORE_PAYERS` are
   never credited, parked or used for linking.

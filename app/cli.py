@@ -56,38 +56,30 @@ async def ensure_exchange(webhook_url: str | None) -> None:
 
 
 async def backfill_exchange() -> None:
-    """Record every Exchange movement in the DC firm's history on its settlement account (sweeps
-    in from TSEInvestmentBank, outbound treasury actions). Safe to re-run: each DC txn posts
-    once."""
+    """Set the Exchange's account from the firm's DC history: everything in TSEGovtBank before the
+    bank's first deposit is its opening balance, then its own moves since (rails.exchange_opening).
+    Safe to re-run."""
     from app.services import dc_treasury as dc
     from app.services import rails
 
     if not dc.configured():
         sys.exit("DC Treasury is not configured (BANK_DC_TOKEN / BANK_DC_ACCOUNT_ID)")
-    moves, complete = await dc.DcTreasuryRail().exchange_history()
+    items, complete = await dc.DcTreasuryRail().full_history()
     if not complete:
         sys.exit(f"history walk stopped at {dc.MAX_PAGES} pages; nothing recorded")
-    counts = {"exchange": 0, "parked": 0, "duplicate": 0}
-    async with db.engine.begin() as conn:
-        for m in moves:
-            counts[await rails.record_exchange_move(conn, m)] += 1
-        bal = (
+    try:
+        async with db.engine.begin() as conn:
+            out = await rails.exchange_opening(conn, items, "dc_treasury")
             await conn.execute(
                 text(
-                    "SELECT COALESCE(b.balance, 0) FROM rail_clients r "
-                    "LEFT JOIN account_balances b ON b.account_id = r.account_id "
-                    "WHERE r.client_id = 'exchange'"
-                )
+                    "INSERT INTO audit_log (actor_kind, action, target, detail) "
+                    "VALUES ('operator', 'exchange.backfilled', 'exchange', CAST(:d AS jsonb))"
+                ),
+                {"d": json.dumps(out)},
             )
-        ).scalar()
-        await conn.execute(
-            text(
-                "INSERT INTO audit_log (actor_kind, action, target, detail) "
-                "VALUES ('operator', 'exchange.backfilled', 'exchange', CAST(:d AS jsonb))"
-            ),
-            {"d": json.dumps(counts)},
-        )
-    print(json.dumps({"moves": len(moves), **counts, "balance": str(bal)}, indent=1))
+    except ValueError as e:
+        sys.exit(f"backfill-exchange: {e}")
+    print(json.dumps(out, indent=1))
 
 
 def main() -> None:

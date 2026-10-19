@@ -27,11 +27,13 @@ class FakeDc:
         self.player_status = 200
 
     def add(self, amount, memo="", uuid=None, minutes_ago=0, txn=None):
+        settled = datetime.now(UTC) - timedelta(minutes=minutes_ago)
         item = {
             "txnId": txn or secrets.randbelow(10**9) + 10**9,
+            "postingId": int(settled.timestamp() * 10**6),  # increases with time, like DC's
             "amount": str(amount),
             "memo": memo,
-            "settledAt": (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(),
+            "settledAt": settled.isoformat(),
         }
         if uuid:
             item["initiatorUuid"] = uuid
@@ -643,16 +645,43 @@ async def test_parked_exchange_move_is_retried(fake, engine):
     assert await balance_of(engine, acct) == before + 12
 
 
-async def test_exchange_backfill_reads_whole_history_once(fake, engine):
+async def test_exchange_opening_is_the_firm_before_the_first_deposit(new_client, fake, engine):
     acct = await exchange_account(engine)
+    c = await new_client("first")
+    number = c.accounts["checking"]["number"]
+    day = 60 * 24
+    # before the bank: the Exchange's sweeps, players paying it, its outbound actions
+    fake.add("400", memo="Auto-sweep deposit txn old1", minutes_ago=90 * day)
+    fake.add("1000", memo="Business payment: Steve -> TestFirm", minutes_ago=80 * day)
+    fake.add("-150", memo="TSE withdrawal old", minutes_ago=70 * day)
+    pre_move = fake.add("-25", memo="TSEGovtBank Reserve old", minutes_ago=60 * day)
+    # the bank's first deposit, then traffic after it
+    monkeypatch_since = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO rail_cursors (rail, cursor) VALUES ('dc_treasury', :c)"),
+            {"c": monkeypatch_since},
+        )
+    fake.add("10", memo=f"for {number}", minutes_ago=day)
+    fake.add("30", memo="Auto-sweep deposit txn new")
+    fake.add("-5", memo="TSE withdrawal new")
+    fake.add("70", memo=f"for {number}")
+    # an earlier backfill had recorded a pre-launch move one by one
+    old = next(i for i in fake.feed if i["txnId"] == pre_move)
+    async with engine.begin() as conn:
+        await rails.record_exchange_move(conn, dc.exchange_move(old))
+    await poll()  # credits the customer, records the two new Exchange moves
     before = await balance_of(engine, acct)
-    fake.add("400", memo="Auto-sweep deposit txn old1", minutes_ago=60 * 24 * 90)
-    fake.add("-150", memo="TSE withdrawal old", minutes_ago=60 * 24 * 80)
-    fake.add("99", memo="Business payment: Steve -> TestFirm", minutes_ago=60 * 24 * 70)
-    moves, complete = await fake.rail.exchange_history()
-    assert complete and [m.amount for m in moves] == [Decimal("400"), Decimal("-150")]
+    items, complete = await fake.rail.full_history()
     async with engine.begin() as conn:
-        assert [await rails.record_exchange_move(conn, m) for m in moves] == ["exchange"] * 2
-    async with engine.begin() as conn:
-        assert [await rails.record_exchange_move(conn, m) for m in moves] == ["duplicate"] * 2
-    assert await balance_of(engine, acct) == before + 250
+        out = await rails.exchange_opening(conn, items, "dc_treasury")
+    assert complete and out["opening"] == "1225.0000"  # 400 + 1000 - 150 - 25
+    assert out["superseded"] == 1 and out["superseded_net"] == "-25.0000"
+    assert out["duplicate"] == 2  # the poller already recorded the moves since the deposit
+    # opening replaces the one-by-one pre-launch record (-25), the new moves (+25) stay
+    assert await balance_of(engine, acct) == before + 1225 + 25
+    async with engine.begin() as conn:  # re-running changes nothing
+        again = await rails.exchange_opening(conn, items, "dc_treasury")
+    assert again["opening_posted"] is False and again["superseded"] == 0
+    assert await balance_of(engine, acct) == before + 1250
+    assert await c.balance(c.checking) == "80.0000"

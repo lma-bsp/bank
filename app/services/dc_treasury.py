@@ -305,12 +305,9 @@ class DcTreasuryRail:
             return list(reversed(out)), cursor or since.isoformat()
         return list(reversed(out)), started.isoformat()  # oldest first
 
-    async def exchange_history(self) -> tuple[list[RailTx], bool]:
-        """Every Exchange movement in the firm's whole history, oldest first (for the one-off
-        backfill; the poller records new ones as they appear)."""
-        items, complete = await self._walk(settings.dc_account_id, None, None)
-        moves = [m for m in (exchange_move(it) for it in items) if m is not None]
-        return list(reversed(moves)), complete
+    async def full_history(self) -> tuple[list[dict], bool]:
+        """Every item in the deposit firm's history (for rails.exchange_opening)."""
+        return await self._walk(settings.dc_account_id, None, None)
 
     async def payout_history(self, since: datetime | None) -> tuple[list[dict], bool]:
         """Outgoing items (our payouts, amount < 0) of the payout account, oldest first. These
