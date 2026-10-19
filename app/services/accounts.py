@@ -329,27 +329,33 @@ async def transfer(
 
 
 async def history(
-    conn: AsyncConnection, account_id: UUID, limit: int = 100, before: int | None = None
+    conn: AsyncConnection,
+    account_id: UUID,
+    limit: int = 100,
+    before: int | None = None,
+    *,
+    reveal: bool = False,
 ):
+    """reveal: admin view, shows private counterparties' handles instead of 'private'."""
     rows = (
         await conn.execute(
             text(
                 "SELECT p.posting_id, j.created_ts, j.kind, j.memo, p.amount, "
                 "(SELECT string_agg(COALESCE("
-                "    CASE WHEN c.visible OR a2.owner_id = a.owner_id THEN c.handle "
+                "    CASE WHEN CAST(:rv AS boolean) OR c.visible OR a2.owner_id = a.owner_id THEN c.handle "
                 "         WHEN c.customer_id IS NOT NULL THEN 'private' END, "
                 "    o.name, a2.kind), ', ') FROM postings p2 "
                 "  JOIN accounts a2 ON a2.account_id = p2.account_id "
                 "  LEFT JOIN customers c ON a2.owner_kind='customer' AND a2.owner_id = CAST(c.customer_id AS text) "
                 "  LEFT JOIN orgs o ON a2.owner_kind='org' AND a2.owner_id = CAST(o.org_id AS text) "
                 "  WHERE p2.journal_id = j.journal_id AND p2.account_id <> p.account_id "
-                "  AND NOT (a2.owner_kind='system' AND a2.kind='fee_income')) "
+                "  AND NOT (a2.owner_kind='system' AND a2.kind='fee_income')), j.journal_id "
                 "FROM postings p JOIN journals j USING (journal_id) "
                 "JOIN accounts a ON a.account_id = p.account_id "
                 "WHERE p.account_id = :a AND (CAST(:b AS bigint) IS NULL OR p.posting_id < :b) "
                 "ORDER BY p.posting_id DESC LIMIT :l"
             ),
-            {"a": account_id, "l": min(limit, 200), "b": before},
+            {"a": account_id, "l": min(limit, 200), "b": before, "rv": reveal},
         )
     ).all()
     return [
@@ -360,6 +366,7 @@ async def history(
             "memo": r[3],
             "amount": str(r[4]),
             "other": r[5],
+            "journal_id": str(r[6]),
         }
         for r in rows
     ]
@@ -582,11 +589,18 @@ async def start_step_up(conn, customer, purpose: str, payload: dict, context: st
     return challenge_id
 
 
-async def consume_step_up(conn, customer, challenge_id: str, code: str) -> tuple[str, dict]:
+async def consume_step_up(
+    conn, customer, challenge_id: str, code: str, request=None
+) -> tuple[str, dict]:
     from app.services import twofa
 
     v = await twofa.verify(
-        conn, challenge_id, code, purposes=twofa.STEP_UP, customer_id=customer.customer_id
+        conn,
+        challenge_id,
+        code,
+        purposes=twofa.STEP_UP,
+        customer_id=customer.customer_id,
+        request=request,
     )
     return v.purpose, v.payload
 
@@ -621,9 +635,23 @@ async def admin_step_up(conn, request, admin, body) -> None:
     code = request.headers.get("x-step-up-code")
     if challenge and code:
         v = await twofa.verify(
-            conn, challenge, code, purposes=(twofa.ADMIN_ACTION,), customer_id=admin.customer_id
+            conn,
+            challenge,
+            code,
+            purposes=(twofa.ADMIN_ACTION,),
+            customer_id=admin.customer_id,
+            request=request,
         )
         if v.payload != payload:
+            from app.services.audit import audit_detached
+
+            await audit_detached(
+                actor_kind="customer",
+                actor_id=str(admin.customer_id),
+                action="sec.step_up_refused",
+                detail={"method": request.method, "path": request.url.path},
+                request=request,
+            )
             raise HTTPException(403, "this code was issued for a different action")
         return
     from app import db

@@ -33,6 +33,8 @@ class Settings(BaseSettings):
 
     # Step-up: transfers/withdrawals at or above this need a code DM'd on Discord.
     step_up_threshold: str = "500"
+    # One admin step-up code unlocks customer drill-downs for this long (per session).
+    admin_view_minutes: int = 15
     # DC Treasury (the in-game economy API). The bank uses its OWN firm and key, never the
     # Exchange's. The rail turns on when token and account id are both set.
     dc_base_url: str = "https://api.democracycraft.net/economy"
@@ -47,7 +49,15 @@ class Settings(BaseSettings):
     # Safeguards for sharing a firm with another service (the Exchange):
     dc_ignore_memo_prefixes: str = "Auto-sweep"  # comma separated; those payments are not ours
     dc_ignore_payers: str = ""  # comma separated Minecraft UUIDs whose payments are never credited
+    # The Exchange's own traffic on the shared firm, recorded on its partner settlement account
+    # (rails.record_exchange_move) instead of being credited to anyone. Memo prefixes, comma
+    # separated: sweeps in from TSEInvestmentBank, and the Exchange's outbound treasury actions.
+    dc_exchange_in_prefixes: str = "Auto-sweep deposit"
+    dc_exchange_out_prefixes: str = "TSE withdrawal,TSEGovtBank Reserve,Business withdrawal"
     dc_allow_with_dev_login: bool = False  # refuse to move real money behind the prototype login
+    # Firms whose DC balance the admin Treasury tab shows, read only (never used for payouts):
+    # "Name:accountId:token,..." e.g. TSEInvestmentBank:103837:<token>
+    dc_watch_firms: str = ""
     # Balance notes (app/notecodec.py): every DC payout's memo is an encrypted snapshot of the
     # player's balances. Off while note_key is empty. Losing the key makes every note unreadable.
     note_key: str = ""  # base64, 32 bytes: python app/notecodec.py new-key

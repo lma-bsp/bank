@@ -1,7 +1,9 @@
 """DemocracyCraft Treasury rail: deposits in, payouts out, Minecraft identity links.
 
 Same upstream API and conventions as the Exchange's DC Treasury integration, but this is the
-bank's own client: its own firm account and API token (BANK_DC_*), never the Exchange's.
+bank's own client reading BANK_DC_*. The firm it uses (TSEGovtBank) is shared with the Exchange,
+never the Exchange's deposit firm; see README "Sharing the Exchange's firm". BANK_DC_WATCH_FIRMS
+tokens are read-only balance lookups for the admin treasury view, never used to move money.
 
   * Money is always a decimal string on the wire, never a float.
   * Deposits come from the page-numbered, newest-first account feed (getTransactions). The feed
@@ -12,9 +14,11 @@ bank's own client: its own firm account and API token (BANK_DC_*), never the Exc
     held for a person, never auto-refunded.
 """
 
+import copy
 import logging
 import random
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -136,6 +140,36 @@ def _foreign(memo: str, payer: str | None) -> bool:
     return bool(payer and payer in ignored)
 
 
+def _prefixed(memo: str, setting: str) -> bool:
+    return any(memo.startswith(p.strip()) for p in setting.split(",") if p.strip())
+
+
+def exchange_move(it: dict) -> RailTx | None:
+    """A feed item that is the Exchange's own money moving through the shared firm: a sweep in
+    from TSEInvestmentBank (positive) or one of its outbound treasury actions (negative)."""
+    memo = str(it.get("memo") or it.get("message") or "")
+    try:
+        amount = Decimal(str(it.get("amount")))
+    except Exception:
+        return None
+    if it.get("txnId") is None or not amount.is_finite() or amount == 0:
+        return None
+    if amount > 0 and not _prefixed(memo, settings.dc_exchange_in_prefixes):
+        return None
+    if amount < 0 and not _prefixed(memo, settings.dc_exchange_out_prefixes):
+        return None
+    payer = undash(str(it["initiatorUuid"])) if it.get("initiatorUuid") else None
+    return RailTx(
+        external_id=str(it["txnId"]),
+        amount=amount,
+        reference=memo or None,
+        payer=payer,
+        memo=memo,
+        raw=it,
+        kind="exchange",
+    )
+
+
 def dash_uuid(raw: str) -> str:
     h = raw.replace("-", "").lower()
     return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}" if len(h) == 32 else raw
@@ -160,6 +194,8 @@ class DcTreasuryRail:
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None):
         self._transport = transport
+        # counts from the last list_transactions walk; rails.poll_rails reads this via getattr
+        self.last_poll_stats: dict | None = None
 
     async def health(self) -> bool:
         try:
@@ -219,19 +255,30 @@ class DcTreasuryRail:
         started = datetime.now(UTC)
         since = parse_ts(cursor) or parse_ts(settings.dc_inbound_since)
         if since is None:
+            self.last_poll_stats = {"seen": 0, "foreign": 0, "malformed": 0, "complete": True}
             return [], started.isoformat()
         items, complete = await self._walk(settings.dc_account_id, None, since - OVERLAP)
         out: list[RailTx] = []
+        n_foreign = n_bad = 0
         for it in items:
+            move = exchange_move(it)
+            if move is not None:
+                out.append(move)  # the Exchange's own money: recorded, never credited to anyone
+                continue
             try:
                 amount = Decimal(str(it.get("amount")))
             except Exception:
+                n_bad += 1
                 continue
-            if amount <= 0 or it.get("txnId") is None:
-                continue  # outbound or malformed
+            if it.get("txnId") is None or not amount.is_finite():
+                n_bad += 1
+                continue
+            if amount <= 0:
+                continue  # outbound
             memo = str(it.get("memo") or it.get("message") or "")
             payer = undash(str(it["initiatorUuid"])) if it.get("initiatorUuid") else None
             if _foreign(memo, payer):
+                n_foreign += 1
                 continue  # another service's traffic on this firm: not ours to credit
             out.append(
                 RailTx(
@@ -243,6 +290,12 @@ class DcTreasuryRail:
                     raw=it,
                 )
             )
+        self.last_poll_stats = {
+            "seen": len(items),
+            "foreign": n_foreign,
+            "malformed": n_bad,
+            "complete": complete,
+        }
         if not complete:
             # Hit the page cap with older history still unread: keep the watermark where it is so
             # the next poll covers it, and make noise (dedupe makes the re-read harmless).
@@ -251,6 +304,13 @@ class DcTreasuryRail:
             )
             return list(reversed(out)), cursor or since.isoformat()
         return list(reversed(out)), started.isoformat()  # oldest first
+
+    async def exchange_history(self) -> tuple[list[RailTx], bool]:
+        """Every Exchange movement in the firm's whole history, oldest first (for the one-off
+        backfill; the poller records new ones as they appear)."""
+        items, complete = await self._walk(settings.dc_account_id, None, None)
+        moves = [m for m in (exchange_move(it) for it in items) if m is not None]
+        return list(reversed(moves)), complete
 
     async def payout_history(self, since: datetime | None) -> tuple[list[dict], bool]:
         """Outgoing items (our payouts, amount < 0) of the payout account, oldest first. These
@@ -337,6 +397,83 @@ class DcTreasuryRail:
                 ok=False, safe_to_reverse=safe_to_reverse(e), error=f"{e.code}: {e.message}"
             )
         return WithdrawResult(ok=True, rail_ref=str((res or {}).get("txnId") or ""))
+
+
+# --- treasury view (read-only balances) ----------------------------------------------------
+
+SNAPSHOT_TTL = 60  # seconds; watched-firm reads share the 100/min getBalance budget
+_snapshot: tuple[float, dict] | None = None
+
+
+def watch_firms() -> list[tuple[str, str, str]]:
+    """BANK_DC_WATCH_FIRMS="Name:accountId:token,..." as (name, account_id, token). Malformed
+    entries are skipped (and logged without the entry, which may hold a token). These tokens
+    are only ever used to read a balance, never for payouts, and never leave this module."""
+    out = []
+    for i, entry in enumerate(settings.dc_watch_firms.split(",")):
+        entry = entry.strip()
+        if not entry:
+            continue
+        parts = [p.strip() for p in entry.split(":", 2)]
+        if len(parts) != 3 or not all(parts):
+            log.warning("BANK_DC_WATCH_FIRMS entry %d is malformed; skipped", i + 1)
+            continue
+        out.append((parts[0], parts[1], parts[2]))
+    return out
+
+
+async def firm_balance(
+    account_id: str, token: str, transport: httpx.AsyncBaseTransport | None = None
+) -> Decimal:
+    r = await call(
+        "getBalance", path_params={"accountId": account_id}, token=token, transport=transport
+    )
+    return Decimal(str((r or {})["balance"]))
+
+
+async def _balance_or_error(account_id: str, token: str, transport) -> dict:
+    try:
+        return {"balance": str(await firm_balance(account_id, token, transport))}
+    except DcError as e:
+        return {"error": e.code}
+    except Exception as e:  # malformed reply: report the kind, never the token
+        return {"error": type(e).__name__}
+
+
+async def treasury_snapshot(transport: httpx.AsyncBaseTransport | None = None) -> dict:
+    """DC-side balances for the admin treasury view, cached for SNAPSHOT_TTL seconds:
+    {"deposit": {balance|error} | None, "payout": {balance|error} | None (only for a separate
+    payout firm), "watched": [{name, account_id, balance|error}] | {"configured": False}}.
+    Never raises; a failed read is an error string."""
+    global _snapshot
+    now = time.monotonic()
+    if _snapshot and now - _snapshot[0] < SNAPSHOT_TTL:
+        return copy.deepcopy(_snapshot[1])
+    if transport is None and rails._REGISTRY.get("dc_treasury") is not None:
+        transport = getattr(rails._REGISTRY["dc_treasury"], "_transport", None)
+    out: dict = {"deposit": None, "payout": None}
+    if "dc_treasury" in rails.enabled_rails():  # not while the dev-login guard keeps it off
+        out["deposit"] = await _balance_or_error(
+            settings.dc_account_id, settings.dc_token, transport
+        )
+        token, account = _payout_creds()
+        if account != settings.dc_account_id:
+            out["payout"] = await _balance_or_error(account, token, transport)
+    firms = watch_firms()
+    if not settings.dc_watch_firms.strip():
+        out["watched"] = {"configured": False}
+    else:
+        out["watched"] = [
+            {"name": name, "account_id": acct, **await _balance_or_error(acct, tok, transport)}
+            for name, acct, tok in firms
+        ]
+    _snapshot = (now, out)
+    return copy.deepcopy(out)
+
+
+def clear_snapshot() -> None:
+    global _snapshot
+    _snapshot = None
 
 
 def register_if_configured() -> bool:

@@ -247,10 +247,13 @@ async def resend(
 @router.post("/step-up/confirm")
 async def confirm(
     body: Confirm,
+    request: Request,
     customer: Customer = Depends(current_customer),
     conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
-    purpose, p = await svc.consume_step_up(conn, customer, body.challenge_id, body.code)
+    purpose, p = await svc.consume_step_up(
+        conn, customer, body.challenge_id, body.code, request=request
+    )
     if purpose == "transfer":
         r = await svc.transfer(
             conn,

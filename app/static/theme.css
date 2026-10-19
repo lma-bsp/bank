@@ -1,0 +1,18 @@
+/* Colour tokens for every page. Dark is the default; theme.js sets data-theme="light" on <html>
+   when a visitor switches. Light ink on dark: borders and hard shadows flip to --ink #CDD3D8,
+   mint title bars go deep green, red/green text is lifted to pass 4.5:1 on cards. */
+:root{color-scheme:dark;--bg:#101215;--fg:#ECEEF0;--ink:#CDD3D8;--mut:#9BA2A9;--line:#CDD3D8;--acc:#3DDC84;--on-acc:#101215;
+  --mint:#173A2B;--mint2:#1F4A37;--bad:#FF6B6E;--red:#E5484D;--ok:#4ADE9A;--card:#1A1D21;--term:#060708;--rule:#4A5057;
+  --gridline:rgba(236,238,240,.045);--jam:#3A1A1C}
+:root[data-theme=light]{color-scheme:light;--bg:#F4F5F6;--fg:#191C1F;--ink:#191C1F;--mut:#6B7075;--line:#191C1F;--on-acc:#191C1F;
+  --mint:#DFF7E9;--mint2:#C9F2DA;--bad:#E5484D;--ok:#0B7A55;--card:#FFFFFF;--term:#191C1F;--rule:#191C1F;
+  --gridline:rgba(25,28,31,.05);--jam:#FDECEC}
+
+/* the switch (theme.js button()): the sun shows in dark (go light), the moon in light */
+.theme-toggle{display:inline-grid;place-items:center;width:44px;height:44px;padding:0;color:var(--fg);background:var(--card);
+  border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:0;cursor:pointer}
+.theme-toggle:active{transform:translate(3px,3px);box-shadow:none}
+.theme-toggle svg{width:16px;height:16px;display:block}
+.theme-toggle .ti-moon,:root[data-theme=light] .theme-toggle .ti-sun{display:none}
+:root[data-theme=light] .theme-toggle .ti-moon{display:block}
+.themefoot{display:flex;justify-content:center;padding:0 16px 32px}

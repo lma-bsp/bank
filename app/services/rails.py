@@ -21,7 +21,7 @@ from app import db
 from app.config import settings
 from app.services import accounts as accts
 from app.services import webhooks
-from app.services.audit import audit
+from app.services.audit import _throttled, audit
 from app.services.ledger import Leg, post_journal, reverse_journal
 
 log = logging.getLogger("bank.rails")
@@ -35,6 +35,7 @@ class RailTx:
     payer: str | None = None  # who sent it, if the rail knows (a Minecraft UUID for DC)
     memo: str | None = None
     raw: dict | None = None
+    kind: str = "deposit"  # or "exchange": the Exchange's own movement (record_exchange_move)
 
 
 @dataclass
@@ -158,6 +159,91 @@ async def _post_deposit(conn, rail: str, external_id: str, amount: Decimal, dest
     return "credited"
 
 
+EXCHANGE_RAIL = "dc_exchange"
+
+
+async def record_exchange_move(conn: AsyncConnection, tx: RailTx) -> str:
+    """Mirror one of the Exchange's movements on the shared DC firm onto its partner settlement
+    account, exactly once per DC txn: a sweep in from TSEInvestmentBank credits it, an outbound
+    treasury action debits it. Returns exchange | parked | duplicate.
+
+    Kept under its own rail key so rail_backing (what bank customers may withdraw over DC) never
+    counts the Exchange's money. Outbound moves already happened in-game, so they post even past
+    zero (allow_overdraw); the account itself still cannot be overdrawn through the partner API."""
+    direction = "in" if tx.amount > 0 else "out"
+    amount = accts.money(abs(tx.amount))
+    inserted = (
+        await conn.execute(
+            text(
+                "INSERT INTO rail_transactions (rail, external_id, direction, amount, reference, "
+                "status, payer, raw) VALUES (:r,:e,:d,:a,:ref,'parked',:p,CAST(:raw AS jsonb)) "
+                "ON CONFLICT DO NOTHING RETURNING 1"
+            ),
+            {
+                "r": EXCHANGE_RAIL,
+                "e": tx.external_id,
+                "d": direction,
+                "a": amount,
+                "ref": tx.memo,
+                "p": tx.payer,
+                "raw": json.dumps(tx.raw) if tx.raw is not None else None,
+            },
+        )
+    ).first()
+    if not inserted:
+        # Seen before. A parked one (no client yet, frozen account) is retried on later polls.
+        status = (
+            await conn.execute(
+                text(
+                    "SELECT status FROM rail_transactions WHERE rail=:r AND external_id=:e "
+                    "FOR UPDATE"
+                ),
+                {"r": EXCHANGE_RAIL, "e": tx.external_id},
+            )
+        ).scalar()
+        if status != "parked":
+            return "duplicate"
+    from app.services.partners import EXCHANGE_CLIENT_ID
+
+    acct = (
+        await conn.execute(
+            text("SELECT account_id FROM rail_clients WHERE client_id=:c"),
+            {"c": EXCHANGE_CLIENT_ID},
+        )
+    ).scalar()
+    if acct is None:
+        log.error("exchange move %s parked: no exchange rail client", tx.external_id)
+        return "parked"
+    if direction == "in":
+        src = await accts.system_account(conn, "clearing_inbound")
+        legs, kind = [Leg(src, -amount), Leg(acct, amount)], "deposit"
+        memo = f"Exchange sweep from TSEInvestmentBank (DC txn {tx.external_id})"
+    else:
+        dst = await accts.system_account(conn, "clearing_outbound")
+        legs, kind = [Leg(acct, -amount), Leg(dst, amount)], "withdrawal"
+        memo = f"Exchange outbound: {tx.memo} (DC txn {tx.external_id})"[:200]
+    try:
+        jid, _ = await post_journal(
+            conn,
+            kind=kind,
+            idempotency_key=f"rail:{EXCHANGE_RAIL}:{tx.external_id}",
+            legs=legs,
+            memo=memo,
+            allow_overdraw=True,
+        )
+    except Exception:  # e.g. the account is frozen: keep the row parked, keep polling
+        log.exception("exchange move %s parked", tx.external_id)
+        return "parked"
+    await conn.execute(
+        text(
+            "UPDATE rail_transactions SET status='credited', journal_id=:j "
+            "WHERE rail=:r AND external_id=:e"
+        ),
+        {"j": jid, "r": EXCHANGE_RAIL, "e": tx.external_id},
+    )
+    return "exchange"
+
+
 async def resolve_unmatched(
     conn, rail: str, external_id: str, destination: str, admin_id: UUID
 ) -> str:
@@ -183,60 +269,138 @@ async def resolve_unmatched(
     return await _post_deposit(conn, rail, external_id, row[0], dest)
 
 
+async def rail_event(
+    conn: AsyncConnection,
+    rail: str,
+    kind: str,
+    *,
+    ok: bool = True,
+    ref: str | None = None,
+    amount: Decimal | None = None,
+    detail: dict | None = None,
+) -> None:
+    """Operational log row (polls, payout calls); pruned after 90 days by jobs."""
+    await conn.execute(
+        text(
+            "INSERT INTO rail_events (rail, kind, ok, ref, amount, detail) "
+            "VALUES (:r, :k, :ok, :ref, :a, CAST(:d AS jsonb))"
+        ),
+        {
+            "r": rail,
+            "k": kind,
+            "ok": ok,
+            "ref": ref,
+            "a": amount,
+            "d": json.dumps(detail or {}, default=str),
+        },
+    )
+
+
 async def poll_rails() -> int:
     n = 0
     for key in enabled_rails():
-        rail = get_rail(key)
-        async with db.engine.begin() as conn:
-            cur = (
-                await conn.execute(
-                    text("SELECT cursor FROM rail_cursors WHERE rail=:r FOR UPDATE"), {"r": key}
-                )
-            ).scalar()
-            txs, nxt = await rail.list_transactions(cur)
-            for t in txs:
-                reference = t.reference
-                if hasattr(rail, "route"):
-                    # a routing failure must not lose the transaction: park it instead
-                    try:
-                        async with conn.begin_nested():
-                            reference = await rail.route(conn, t)
-                    except Exception:
-                        log.exception("routing failed for %s:%s", key, t.external_id)
-                        reference = None
+        # One failing rail (feed down, bad credentials) must not stop the others being polled.
+        try:
+            n += await _poll_rail(key)
+        except Exception as e:
+            log.exception("polling %s failed", key)
+            if _throttled(f"poll_error:{key}", 300):  # a feed that stays down: one row per 5 min
+                continue
+            try:
+                async with db.engine.begin() as c2:
+                    await rail_event(
+                        c2,
+                        key,
+                        "poll_error",
+                        ok=False,
+                        detail={"error": f"{type(e).__name__}: {e}"[:300]},
+                    )
+            except Exception:
+                log.exception("could not record poll_error for %s", key)
+    return n
+
+
+async def _poll_rail(key: str) -> int:
+    n = 0
+    rail = get_rail(key)
+    counts = {"credited": 0, "parked": 0, "duplicate": 0, "exchange": 0}
+    async with db.engine.begin() as conn:
+        cur = (
+            await conn.execute(
+                text("SELECT cursor FROM rail_cursors WHERE rail=:r FOR UPDATE"), {"r": key}
+            )
+        ).scalar()
+        txs, nxt = await rail.list_transactions(cur)
+        for t in txs:
+            if t.kind == "exchange":
+                counts[await record_exchange_move(conn, t)] += 1
+                continue
+            reference = t.reference
+            if hasattr(rail, "route"):
+                # a routing failure must not lose the transaction: park it instead
                 try:
                     async with conn.begin_nested():
-                        outcome = await credit_deposit(
-                            conn,
-                            rail=key,
-                            external_id=t.external_id,
-                            amount=t.amount,
-                            reference=reference,
-                            payer=t.payer,
-                            raw=t.raw,
-                        )
+                        reference = await rail.route(conn, t)
                 except Exception:
-                    # One bad credit (a frozen destination, say) must not roll back the whole
-                    # poll and stall every other deposit: park it for a person instead.
-                    log.exception("crediting %s:%s failed; parked", key, t.external_id)
-                    async with conn.begin_nested():
-                        outcome = await credit_deposit(
-                            conn,
-                            rail=key,
-                            external_id=t.external_id,
-                            amount=t.amount,
-                            reference=None,
-                            payer=t.payer,
-                            raw=t.raw,
-                        )
-                if outcome == "credited":
-                    n += 1
-            await conn.execute(
-                text(
-                    "INSERT INTO rail_cursors (rail, cursor) VALUES (:r,:c) "
-                    "ON CONFLICT (rail) DO UPDATE SET cursor = EXCLUDED.cursor"
-                ),
-                {"r": key, "c": nxt},
+                    log.exception("routing failed for %s:%s", key, t.external_id)
+                    reference = None
+            try:
+                async with conn.begin_nested():
+                    outcome = await credit_deposit(
+                        conn,
+                        rail=key,
+                        external_id=t.external_id,
+                        amount=t.amount,
+                        reference=reference,
+                        payer=t.payer,
+                        raw=t.raw,
+                    )
+            except Exception:
+                # One bad credit (a frozen destination, say) must not roll back the whole
+                # poll and stall every other deposit: park it for a person instead.
+                log.exception("crediting %s:%s failed; parked", key, t.external_id)
+                async with conn.begin_nested():
+                    outcome = await credit_deposit(
+                        conn,
+                        rail=key,
+                        external_id=t.external_id,
+                        amount=t.amount,
+                        reference=None,
+                        payer=t.payer,
+                        raw=t.raw,
+                    )
+            if outcome == "credited":
+                n += 1
+            counts["parked" if outcome == "unmatched" else outcome] += 1
+        await conn.execute(
+            text(
+                "INSERT INTO rail_cursors (rail, cursor) VALUES (:r,:c) "
+                "ON CONFLICT (rail) DO UPDATE SET cursor = EXCLUDED.cursor"
+            ),
+            {"r": key, "c": nxt},
+        )
+        # Summary only when the poll did something: the DC feed re-reads an overlap window every
+        # tick, so merely seeing (already credited) items is not worth a row.
+        stats = getattr(rail, "last_poll_stats", None) or {}
+        if (
+            counts["credited"]
+            or counts["parked"]
+            or counts["exchange"]
+            or stats.get("foreign")
+            or stats.get("malformed")
+            or stats.get("complete") is False
+        ):
+            await rail_event(
+                conn,
+                key,
+                "poll",
+                detail={
+                    "found": len(txs),
+                    **counts,
+                    "foreign": stats.get("foreign", 0),
+                    "malformed": stats.get("malformed", 0),
+                    "complete": stats.get("complete", True),
+                },
             )
     return n
 
@@ -462,6 +626,7 @@ async def process_withdrawals(limit: int = 20) -> int:
                 )
             if res.retry_later:
                 break  # stays 'processing'; the next tick tries again
+            status = "completed" if res.ok else "failed" if res.safe_to_reverse else "held"
             if res.ok:
                 await conn.execute(
                     text(
@@ -489,6 +654,34 @@ async def process_withdrawals(limit: int = 20) -> int:
                     ),
                     {"e": res.error, "w": wid},
                 )
+            # After the status write and in a savepoint: the money has already moved, so a
+            # failed log row must never roll the status back (the next tick would pay again).
+            try:
+                async with conn.begin_nested():
+                    await rail_event(
+                        conn,
+                        row[0],
+                        "payout",
+                        ok=res.ok,
+                        ref=str(wid),
+                        amount=row[2],
+                        detail={"outcome": status, "rail_ref": res.rail_ref, "error": res.error},
+                    )
+                    await audit(
+                        conn,
+                        actor_kind="system",
+                        actor_id=None,
+                        action=f"withdrawal.{status}",
+                        target=str(wid),
+                        detail={
+                            "rail": row[0],
+                            "amount": str(row[2]),
+                            "rail_ref": res.rail_ref,
+                            "error": res.error,
+                        },
+                    )
+            except Exception:
+                log.exception("payout log for withdrawal %s failed", wid)
             done += 1
     return done
 

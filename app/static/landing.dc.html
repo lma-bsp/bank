@@ -14,21 +14,24 @@ window.__resources = {
   "https://unpkg.com/@babel/standalone@7.29.0/babel.min.js": "/static/vendor/babel.min.js"
 };
 </script>
+<link rel="stylesheet" href="/static/theme.css">
+<script src="/static/theme.js"></script>
 <script src="/static/support.js"></script>
 </head>
 <body>
 <x-dc>
-<helmet data-dc-atomics><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet"><style>body{margin:0;background:#F4F5F6;color:#191C1F;font-family:Nunito,system-ui,sans-serif}a{color:#191C1F}a:hover{color:#0B7A55}@keyframes spk{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.35) rotate(45deg)}}@keyframes cvIdx{0%{transform:translateX(0)}40%,100%{transform:translateX(var(--p))}}@keyframes cvTread{0%{background-position:0 0}40%,100%{background-position:var(--p) 0}}@keyframes cvPress{0%,45%{transform:translateY(0)}55%,65%{transform:translateY(18px)}75%,100%{transform:translateY(0)}}@keyframes cvLid{0%,57%{opacity:0}58%,100%{opacity:1}}@keyframes cvDrop{0%,42%{transform:translateY(0);opacity:0}43%{opacity:1}58%{transform:translateY(40px);opacity:1}59%,100%{transform:translateY(40px);opacity:0}}@keyframes cvBlink{0%,49%{opacity:1}50%,100%{opacity:.25}}@keyframes cvSpin{to{transform:rotate(360deg)}}@keyframes cvScan{0%,100%{transform:translateX(-14px);opacity:.25}50%{transform:translateX(14px);opacity:.8}}@keyframes cvShake{0%,100%{transform:rotate(0)}25%{transform:rotate(-6deg) translateX(-2px)}75%{transform:rotate(6deg) translateX(2px)}}@keyframes cvSiren{0%,49%{background:#E5484D}50%,100%{background:#5a1416}}@keyframes cvPop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}@keyframes cvFall{0%,44%{opacity:0;transform:none}45%{opacity:1;transform:none}53%{transform:translate(16px,-22px) rotate(18deg)}100%{opacity:1;transform:translate(130px,240px) rotate(230deg)}}@keyframes cvGone{0%,44%{opacity:1}45%,100%{opacity:0}}@keyframes cvFlash{0%,44%{opacity:0}45%,49%{opacity:1}50%,54%{opacity:0}55%,90%{opacity:1}100%{opacity:0}}@keyframes cvKick{0%,40%{transform:translateX(-30px)}45%{transform:translateX(6px)}60%,100%{transform:translateX(-30px)}}@keyframes thMove{0%{transform:translateX(var(--d))}38%,56%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes thTurn{0%,38%{transform:rotateX(-10deg) rotateY(-65deg)}42%,52%{transform:rotateX(-10deg) rotateY(-180deg)}56%,100%{transform:rotateX(-10deg) rotateY(-295deg)}}@keyframes thArm{0%,42%{transform:rotateX(0)}46%,100%{transform:rotateX(80deg)}}@keyframes thLegA{from{transform:rotateX(32deg)}to{transform:rotateX(-32deg)}}@keyframes thLegB{from{transform:rotateX(-32deg)}to{transform:rotateX(32deg)}}@keyframes thBox{0%,47%{opacity:0}48%,100%{opacity:1}}@keyframes thSay{0%,47%{opacity:0;transform:translateY(4px)}49%,64%{opacity:1;transform:none}66%,100%{opacity:0}}@keyframes lgAm{0%{transform:translateX(var(--d))}15%,20%{transform:translateX(0)}38%,100%{transform:translateX(var(--d))}}@keyframes lgAt{0%,15%{transform:rotateX(-10deg) rotateY(65deg)}17%,19%{transform:rotateX(-10deg) rotateY(180deg)}22%,100%{transform:rotateX(-10deg) rotateY(295deg)}}@keyframes lgAa{0%,16%{transform:rotateX(0)}18%,100%{transform:rotateX(80deg)}}@keyframes lgAc{0%,17.9%{opacity:0}18%,100%{opacity:1}}@keyframes lgAs{0%,17%{opacity:0}18%,32%{opacity:1}33%,100%{opacity:0}}@keyframes lgBm{0%,50%{transform:translateX(var(--d))}62%,70%{transform:translateX(0)}88%,100%{transform:translateX(var(--d))}}@keyframes lgBt{0%,62%{transform:rotateX(-10deg) rotateY(65deg)}64%,68%{transform:rotateX(-10deg) rotateY(180deg)}72%,100%{transform:rotateX(-10deg) rotateY(295deg)}}@keyframes lgBa{0%,67%{transform:rotateX(80deg)}70%,100%{transform:rotateX(0)}}@keyframes lgBc{0%,67.9%{opacity:1}68%,100%{opacity:0}}@keyframes lgBs{0%,67%{opacity:0}68%,84%{opacity:1}85%,100%{opacity:0}}@keyframes lgLogo{0%,17.9%{opacity:1}18%,67.9%{opacity:0}68%,100%{opacity:1}}@keyframes lgHole{0%,17.9%{opacity:0}18%,67.9%{opacity:1}68%,100%{opacity:0}}@keyframes thLegA{from{transform:rotateX(32deg)}to{transform:rotateX(-32deg)}}@keyframes thLegB{from{transform:rotateX(-32deg)}to{transform:rotateX(32deg)}}@keyframes slMove{0%{transform:translateX(var(--d))}40%,62%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes slTurn{0%,38%{transform:rotateX(-10deg) rotateY(65deg)}42%,60%{transform:rotateX(-10deg) rotateY(180deg)}64%,100%{transform:rotateX(-10deg) rotateY(295deg)}}@keyframes slSay{0%,44%{opacity:0;transform:translateY(4px)}46%,58%{opacity:1;transform:none}60%,100%{opacity:0}}@keyframes poMove{0%{transform:translateX(var(--d))}28%,100%{transform:translateX(0)}}@keyframes poTurnL{0%,49%{transform:rotateX(-10deg) rotateY(65deg)}52%,100%{transform:rotateX(-10deg) rotateY(0deg)}}@keyframes poTurnR{0%,49%{transform:rotateX(-10deg) rotateY(295deg)}52%,100%{transform:rotateX(-10deg) rotateY(360deg)}}@keyframes poSay{0%,29%{opacity:0;transform:translateY(4px)}30%,50%{opacity:1;transform:none}51%,100%{opacity:0}}@keyframes poFade{0%,87%{opacity:1}88%,100%{opacity:0}}@keyframes mmMove{0%{transform:translateX(var(--d))}50%,100%{transform:translateX(0)}}@keyframes mmTurn{0%,48%{transform:rotateX(-10deg) rotateY(65deg)}54%,100%{transform:rotateX(-10deg) rotateY(0deg)}}@keyframes mmNod{0%,100%{transform:rotateX(0)}50%{transform:rotateX(-30deg)}}@keyframes mmLie{from{transform:translateY(34px) rotate(0)}to{transform:rotate(-90deg)}}@keyframes ukMove{0%{transform:translateX(var(--d))}35%,62%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes ukTurn{0%,33%{transform:rotateX(-10deg) rotateY(65deg)}37%,60%{transform:rotateX(-10deg) rotateY(180deg)}64%,100%{transform:rotateX(-10deg) rotateY(295deg)}}@keyframes ukArm{0%,44%{transform:rotateX(0)}48%,60%{transform:rotateX(80deg)}64%,100%{transform:rotateX(0)}}@keyframes vnMove{0%{transform:translateX(var(--d))}30%,78%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes vnTurn{0%,28%{transform:rotateX(-10deg) rotateY(295deg)}32%,76%{transform:rotateX(-10deg) rotateY(180deg)}80%,100%{transform:rotateX(-10deg) rotateY(65deg)}}@keyframes vnArm{0%,36%{transform:rotateX(0)}40%,52%{transform:rotateX(80deg)}56%,100%{transform:rotateX(0)}}@keyframes vnSay{0%,44%{opacity:0;transform:translateY(4px)}46%,76%{opacity:1;transform:none}78%,100%{opacity:0}}</style></helmet>
-<div ref="{{ rootRef }}" style="position:relative;min-height:100vh;background-color:#F4F5F6;background-image:linear-gradient(rgba(25,28,31,0.05) 1px,transparent 1px),linear-gradient(90deg,rgba(25,28,31,0.05) 1px,transparent 1px);background-size:32px 32px;overflow:hidden;padding-bottom:190px">
+<helmet data-dc-atomics><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet"><style>body{margin:0;background:var(--bg);color:var(--fg);font-family:Nunito,system-ui,sans-serif}a{color:var(--fg)}a:hover{color:var(--ok)}@keyframes spk{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.35) rotate(45deg)}}@keyframes cvIdx{0%{transform:translateX(0)}40%,100%{transform:translateX(var(--p))}}@keyframes cvTread{0%{background-position:0 0}40%,100%{background-position:var(--p) 0}}@keyframes cvPress{0%,45%{transform:translateY(0)}55%,65%{transform:translateY(18px)}75%,100%{transform:translateY(0)}}@keyframes cvLid{0%,57%{opacity:0}58%,100%{opacity:1}}@keyframes cvDrop{0%,42%{transform:translateY(0);opacity:0}43%{opacity:1}58%{transform:translateY(40px);opacity:1}59%,100%{transform:translateY(40px);opacity:0}}@keyframes cvBlink{0%,49%{opacity:1}50%,100%{opacity:.25}}@keyframes cvSpin{to{transform:rotate(360deg)}}@keyframes cvScan{0%,100%{transform:translateX(-14px);opacity:.25}50%{transform:translateX(14px);opacity:.8}}@keyframes cvShake{0%,100%{transform:rotate(0)}25%{transform:rotate(-6deg) translateX(-2px)}75%{transform:rotate(6deg) translateX(2px)}}@keyframes cvSiren{0%,49%{background:#E5484D}50%,100%{background:#5a1416}}@keyframes cvPop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}@keyframes cvFall{0%,44%{opacity:0;transform:none}45%{opacity:1;transform:none}53%{transform:translate(16px,-22px) rotate(18deg)}100%{opacity:1;transform:translate(130px,240px) rotate(230deg)}}@keyframes cvGone{0%,44%{opacity:1}45%,100%{opacity:0}}@keyframes cvFlash{0%,44%{opacity:0}45%,49%{opacity:1}50%,54%{opacity:0}55%,90%{opacity:1}100%{opacity:0}}@keyframes cvKick{0%,40%{transform:translateX(-30px)}45%{transform:translateX(6px)}60%,100%{transform:translateX(-30px)}}@keyframes thMove{0%{transform:translateX(var(--d))}38%,56%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes thTurn{0%,38%{transform:rotateX(-10deg) rotateY(-65deg)}42%,52%{transform:rotateX(-10deg) rotateY(-180deg)}56%,100%{transform:rotateX(-10deg) rotateY(-295deg)}}@keyframes thArm{0%,42%{transform:rotateX(0)}46%,100%{transform:rotateX(80deg)}}@keyframes thLegA{from{transform:rotateX(32deg)}to{transform:rotateX(-32deg)}}@keyframes thLegB{from{transform:rotateX(-32deg)}to{transform:rotateX(32deg)}}@keyframes thBox{0%,47%{opacity:0}48%,100%{opacity:1}}@keyframes thSay{0%,47%{opacity:0;transform:translateY(4px)}49%,64%{opacity:1;transform:none}66%,100%{opacity:0}}@keyframes lgAm{0%{transform:translateX(var(--d))}15%,20%{transform:translateX(0)}38%,100%{transform:translateX(var(--d))}}@keyframes lgAt{0%,15%{transform:rotateX(-10deg) rotateY(65deg)}17%,19%{transform:rotateX(-10deg) rotateY(180deg)}22%,100%{transform:rotateX(-10deg) rotateY(295deg)}}@keyframes lgAa{0%,16%{transform:rotateX(0)}18%,100%{transform:rotateX(80deg)}}@keyframes lgAc{0%,17.9%{opacity:0}18%,100%{opacity:1}}@keyframes lgAs{0%,17%{opacity:0}18%,32%{opacity:1}33%,100%{opacity:0}}@keyframes lgBm{0%,50%{transform:translateX(var(--d))}62%,70%{transform:translateX(0)}88%,100%{transform:translateX(var(--d))}}@keyframes lgBt{0%,62%{transform:rotateX(-10deg) rotateY(65deg)}64%,68%{transform:rotateX(-10deg) rotateY(180deg)}72%,100%{transform:rotateX(-10deg) rotateY(295deg)}}@keyframes lgBa{0%,67%{transform:rotateX(80deg)}70%,100%{transform:rotateX(0)}}@keyframes lgBc{0%,67.9%{opacity:1}68%,100%{opacity:0}}@keyframes lgBs{0%,67%{opacity:0}68%,84%{opacity:1}85%,100%{opacity:0}}@keyframes lgLogo{0%,17.9%{opacity:1}18%,67.9%{opacity:0}68%,100%{opacity:1}}@keyframes lgHole{0%,17.9%{opacity:0}18%,67.9%{opacity:1}68%,100%{opacity:0}}@keyframes thLegA{from{transform:rotateX(32deg)}to{transform:rotateX(-32deg)}}@keyframes thLegB{from{transform:rotateX(-32deg)}to{transform:rotateX(32deg)}}@keyframes slMove{0%{transform:translateX(var(--d))}40%,62%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes slTurn{0%,38%{transform:rotateX(-10deg) rotateY(65deg)}42%,60%{transform:rotateX(-10deg) rotateY(180deg)}64%,100%{transform:rotateX(-10deg) rotateY(295deg)}}@keyframes slSay{0%,44%{opacity:0;transform:translateY(4px)}46%,58%{opacity:1;transform:none}60%,100%{opacity:0}}@keyframes poMove{0%{transform:translateX(var(--d))}28%,100%{transform:translateX(0)}}@keyframes poTurnL{0%,49%{transform:rotateX(-10deg) rotateY(65deg)}52%,100%{transform:rotateX(-10deg) rotateY(0deg)}}@keyframes poTurnR{0%,49%{transform:rotateX(-10deg) rotateY(295deg)}52%,100%{transform:rotateX(-10deg) rotateY(360deg)}}@keyframes poSay{0%,29%{opacity:0;transform:translateY(4px)}30%,50%{opacity:1;transform:none}51%,100%{opacity:0}}@keyframes poFade{0%,87%{opacity:1}88%,100%{opacity:0}}@keyframes mmMove{0%{transform:translateX(var(--d))}50%,100%{transform:translateX(0)}}@keyframes mmTurn{0%,48%{transform:rotateX(-10deg) rotateY(65deg)}54%,100%{transform:rotateX(-10deg) rotateY(0deg)}}@keyframes mmNod{0%,100%{transform:rotateX(0)}50%{transform:rotateX(-30deg)}}@keyframes mmLie{from{transform:translateY(34px) rotate(0)}to{transform:rotate(-90deg)}}@keyframes ukMove{0%{transform:translateX(var(--d))}35%,62%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes ukTurn{0%,33%{transform:rotateX(-10deg) rotateY(65deg)}37%,60%{transform:rotateX(-10deg) rotateY(180deg)}64%,100%{transform:rotateX(-10deg) rotateY(295deg)}}@keyframes ukArm{0%,44%{transform:rotateX(0)}48%,60%{transform:rotateX(80deg)}64%,100%{transform:rotateX(0)}}@keyframes vnMove{0%{transform:translateX(var(--d))}30%,78%{transform:translateX(0)}100%{transform:translateX(var(--d))}}@keyframes vnTurn{0%,28%{transform:rotateX(-10deg) rotateY(295deg)}32%,76%{transform:rotateX(-10deg) rotateY(180deg)}80%,100%{transform:rotateX(-10deg) rotateY(65deg)}}@keyframes vnArm{0%,36%{transform:rotateX(0)}40%,52%{transform:rotateX(80deg)}56%,100%{transform:rotateX(0)}}@keyframes vnSay{0%,44%{opacity:0;transform:translateY(4px)}46%,76%{opacity:1;transform:none}78%,100%{opacity:0}}</style></helmet>
+<div ref="{{ rootRef }}" style="position:relative;min-height:100vh;background-color:var(--bg);background-image:linear-gradient(var(--gridline) 1px,transparent 1px),linear-gradient(90deg,var(--gridline) 1px,transparent 1px);background-size:32px 32px;overflow:hidden;padding-bottom:190px">
 {{ cutScene }}
 
-<header ref="{{ headRef }}" style="border-bottom:2px solid #191C1F;background:#FFFFFF;position:relative;z-index:5">
+<header ref="{{ headRef }}" style="border-bottom:2px solid var(--ink);background:var(--card);position:relative;z-index:5">
 <div style="max-width:1200px;margin:0 auto;padding:68px 24px 28px;display:flex;align-items:center;gap:20px;flex-wrap:wrap">
-<span style="position:relative;display:flex"><span ref="{{ logoRef }}" style="font:24px/1.6 'Press Start 2P',monospace;animation:{{ logoAnim }}">BANK.</span><span style="position:absolute;inset:-4px -6px;border:2px dashed #E5484D;opacity:0;animation:{{ holeAnim }};pointer-events:none"></span></span>
+<span style="position:relative;display:flex"><span ref="{{ logoRef }}" style="font:24px/1.6 'Press Start 2P',monospace;animation:{{ logoAnim }}">BANK.</span><span style="position:absolute;inset:-4px -6px;border:2px dashed var(--red);opacity:0;animation:{{ holeAnim }};pointer-events:none"></span></span>
 <nav style="display:flex;gap:28px;flex-wrap:wrap;flex:1;font:800 20px/1 Nunito,sans-serif"><a href="#personal" style="text-decoration:none">Personal</a><a href="#business" style="text-decoration:none">Business</a><a href="#developers" style="text-decoration:none">Developers</a></nav>
 <div style="display:flex;gap:10px">
-<button onClick="{{ login }}" style="font:11px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(3px,3px);box-shadow:none">LOG IN</button>
-<button onClick="{{ login }}" style="font:11px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid #191C1F;background:#3DDC84;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-hover="filter:brightness(1.08)" style-active="transform:translate(3px,3px);box-shadow:none">OPEN ACCOUNT</button>
+<button onClick="{{ toggleTheme }}" class="theme-toggle" title="Switch light / dark" aria-label="Switch light / dark"><svg class="ti-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="8" r="3"></circle><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3"></path></svg><svg class="ti-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z"></path></svg></button>
+<button onClick="{{ login }}" style="font:11px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid var(--ink);background:var(--card);box-shadow:3px 3px 0 var(--ink);cursor:pointer;color:var(--fg)" style-active="transform:translate(3px,3px);box-shadow:none">LOG IN</button>
+<button onClick="{{ login }}" style="font:11px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid var(--ink);background:#3DDC84;box-shadow:3px 3px 0 var(--ink);cursor:pointer;color:var(--on-acc)" style-hover="filter:brightness(1.08)" style-active="transform:translate(3px,3px);box-shadow:none">OPEN ACCOUNT</button>
 </div>
 </div>
 {{ logoScene }}
@@ -38,54 +41,54 @@ window.__resources = {
 <div style="display:grid;grid-template-columns:repeat(auto-fill,84px);grid-auto-rows:min-content;gap:18px 8px;width:84px;flex:none;align-content:start">
 <sc-for list="{{ icons }}" as="ic" hint-placeholder-count="6">
 <button onClick="{{ ic.go }}" style="all:unset;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;width:84px" style-hover="transform:translateY(-2px)">
-<span style="width:40px;height:40px;border:2px solid #191C1F;background:{{ ic.bg }};box-shadow:3px 3px 0 #191C1F;display:grid;place-items:center;font:12px/1 'Press Start 2P',monospace">{{ ic.glyph }}</span>
-<span style="font:700 12px/1.2 Nunito,sans-serif;text-align:center;background:{{ ic.labelBg }};color:{{ ic.labelFg }};border:1px solid #191C1F;padding:2px 5px">{{ ic.label }}</span>
+<span style="width:40px;height:40px;border:2px solid var(--ink);background:{{ ic.bg }};box-shadow:3px 3px 0 var(--ink);display:grid;place-items:center;font:12px/1 'Press Start 2P',monospace">{{ ic.glyph }}</span>
+<span style="font:700 12px/1.2 Nunito,sans-serif;text-align:center;background:{{ ic.labelBg }};color:{{ ic.labelFg }};border:1px solid var(--ink);padding:2px 5px">{{ ic.label }}</span>
 </button>
 </sc-for>
 </div>
 <div style="display:flex;flex-direction:column;gap:22px;justify-content:center;flex:1 1 320px;min-width:0">
 <h1 ref="{{ h1Ref }}" style="margin:0;font:clamp(22px,3.4vw,38px)/1.6 'Press Start 2P',monospace;text-wrap:balance">Bank.</h1>
-<p style="margin:0;font:700 17px/1.55 Nunito,sans-serif;color:#6B7075;max-width:480px;text-wrap:pretty">Checking and savings accounts, virtual cards, loans and payroll.</p>
+<p style="margin:0;font:700 17px/1.55 Nunito,sans-serif;color:var(--mut);max-width:480px;text-wrap:pretty">Checking and savings accounts, virtual cards, loans and payroll.</p>
 <div style="display:flex;gap:14px;flex-wrap:wrap">
-<button onClick="{{ login }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:14px 20px;border:2px solid #191C1F;background:#3DDC84;box-shadow:4px 4px 0 #191C1F;cursor:pointer;color:#191C1F" style-hover="filter:brightness(1.08)" style-active="transform:translate(4px,4px);box-shadow:none">SIGN IN WITH DISCORD</button>
-<button onClick="{{ goBusiness }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:14px 20px;border:2px solid #191C1F;background:#FFFFFF;box-shadow:4px 4px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(4px,4px);box-shadow:none">FOR BUSINESS</button>
+<button onClick="{{ login }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:14px 20px;border:2px solid var(--ink);background:#3DDC84;box-shadow:4px 4px 0 var(--ink);cursor:pointer;color:var(--on-acc)" style-hover="filter:brightness(1.08)" style-active="transform:translate(4px,4px);box-shadow:none">SIGN IN WITH DISCORD</button>
+<button onClick="{{ goBusiness }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:14px 20px;border:2px solid var(--ink);background:var(--card);box-shadow:4px 4px 0 var(--ink);cursor:pointer;color:var(--fg)" style-active="transform:translate(4px,4px);box-shadow:none">FOR BUSINESS</button>
 </div>
 </div>
 
 <div style="position:relative;min-height:440px;flex:1 1 420px;min-width:0">
 <sc-if value="{{ show.checking }}" hint-placeholder-val="{{ true }}">
-<div style="position:absolute;left:0;top:0;z-index:{{ z.checking }};animation:cvPop 180ms cubic-bezier(0.34,1.56,0.64,1) both;width:min(100%,380px);border:2px solid #191C1F;box-shadow:6px 6px 0 #191C1F;background:#FFFFFF">
-<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#DFF7E9;border-bottom:2px solid #191C1F;display:flex;align-items:center;gap:8px;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace">MAIN CHECKING ····4821</span><span style="flex:1"></span><button onClick="{{ min.checking }}" title="Minimize" style="width:14px;height:14px;padding:0;background:#DFF7E9;border:1px solid #191C1F;cursor:pointer"></button><button onClick="{{ close.checking }}" title="Close" style="width:14px;height:14px;padding:0;background:#E5484D;border:1px solid #191C1F;cursor:pointer;color:#fff;font:9px/1 sans-serif">×</button></div>
-<div style="padding:18px 16px;display:flex;flex-direction:column;gap:6px;border-bottom:2px dashed #191C1F">
-<span style="font:600 11px/1 Nunito,sans-serif;text-transform:uppercase;color:#6B7075">Available</span>
+<div style="position:absolute;left:0;top:0;z-index:{{ z.checking }};animation:cvPop 180ms cubic-bezier(0.34,1.56,0.64,1) both;width:min(100%,380px);border:2px solid var(--ink);box-shadow:6px 6px 0 var(--ink);background:var(--card)">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:var(--mint);border-bottom:2px solid var(--ink);display:flex;align-items:center;gap:8px;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace">MAIN CHECKING ····4821</span><span style="flex:1"></span><button onClick="{{ min.checking }}" title="Minimize" style="width:14px;height:14px;padding:0;background:var(--mint);border:1px solid var(--ink);cursor:pointer"></button><button onClick="{{ close.checking }}" title="Close" style="width:14px;height:14px;padding:0;background:var(--red);border:1px solid var(--ink);cursor:pointer;color:#fff;font:9px/1 sans-serif">×</button></div>
+<div style="padding:18px 16px;display:flex;flex-direction:column;gap:6px;border-bottom:2px dashed var(--ink)">
+<span style="font:600 11px/1 Nunito,sans-serif;text-transform:uppercase;color:var(--mut)">Available</span>
 <span ref="{{ balRef }}" style="font:56px/1 VT323,monospace">{{ balText }}</span>
 </div>
 <div style="padding:8px 16px 14px">
 <sc-for list="{{ rows }}" as="r" hint-placeholder-count="3">
-<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed #191C1F;align-items:center"><span style="font:800 13px/1.2 Nunito,sans-serif">{{ r.who }} <span style="font-weight:600;color:#6B7075">· {{ r.memo }}</span></span><span style="font:22px/1 VT323,monospace;color:{{ r.color }}">{{ r.amt }}</span></div>
+<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed var(--ink);align-items:center"><span style="font:800 13px/1.2 Nunito,sans-serif">{{ r.who }} <span style="font-weight:600;color:var(--mut)">· {{ r.memo }}</span></span><span style="font:22px/1 VT323,monospace;color:{{ r.color }}">{{ r.amt }}</span></div>
 </sc-for>
 </div>
 </div>
 </sc-if>
 <sc-if value="{{ show.savings }}" hint-placeholder-val="{{ true }}">
-<div style="position:absolute;right:0;top:200px;z-index:{{ z.savings }};animation:cvPop 180ms cubic-bezier(0.34,1.56,0.64,1) both;width:min(70%,250px);border:2px solid #191C1F;box-shadow:6px 6px 0 #191C1F;background:#FFFFFF">
-<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#C9F2DA;border-bottom:2px solid #191C1F;display:flex;align-items:center;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace">SAVINGS</span><span style="flex:1"></span><button onClick="{{ min.savings }}" title="Minimize" style="width:14px;height:14px;padding:0;background:#DFF7E9;border:1px solid #191C1F;cursor:pointer"></button><button onClick="{{ close.savings }}" title="Close" style="width:14px;height:14px;padding:0;background:#E5484D;border:1px solid #191C1F;cursor:pointer;color:#fff;font:9px/1 sans-serif">×</button></div>
+<div style="position:absolute;right:0;top:200px;z-index:{{ z.savings }};animation:cvPop 180ms cubic-bezier(0.34,1.56,0.64,1) both;width:min(70%,250px);border:2px solid var(--ink);box-shadow:6px 6px 0 var(--ink);background:var(--card)">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:var(--mint2);border-bottom:2px solid var(--ink);display:flex;align-items:center;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace">SAVINGS</span><span style="flex:1"></span><button onClick="{{ min.savings }}" title="Minimize" style="width:14px;height:14px;padding:0;background:var(--mint);border:1px solid var(--ink);cursor:pointer"></button><button onClick="{{ close.savings }}" title="Close" style="width:14px;height:14px;padding:0;background:var(--red);border:1px solid var(--ink);cursor:pointer;color:#fff;font:9px/1 sans-serif">×</button></div>
 <div style="padding:14px;display:flex;flex-direction:column;gap:8px">
 <span style="font:44px/0.9 VT323,monospace">1.15% APM</span>
-<span style="font:600 11px/1.3 Nunito,sans-serif;text-transform:uppercase;color:#6B7075">Open a savings account in one click</span>
+<span style="font:600 11px/1.3 Nunito,sans-serif;text-transform:uppercase;color:var(--mut)">Open a savings account in one click</span>
 </div>
 </div>
 </sc-if>
 <sc-if value="{{ show.cards }}" hint-placeholder-val="{{ false }}">
-<div style="position:absolute;left:18%;top:96px;z-index:{{ z.cards }};animation:cvPop 180ms cubic-bezier(0.34,1.56,0.64,1) both;width:min(84%,300px);border:2px solid #191C1F;box-shadow:6px 6px 0 #191C1F;background:#FFFFFF">
-<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#DFF7E9;border-bottom:2px solid #191C1F;display:flex;align-items:center;gap:8px;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace">CARDS</span><span style="flex:1"></span><button onClick="{{ min.cards }}" title="Minimize" style="width:14px;height:14px;padding:0;background:#DFF7E9;border:1px solid #191C1F;cursor:pointer"></button><button onClick="{{ close.cards }}" title="Close" style="width:14px;height:14px;padding:0;background:#E5484D;border:1px solid #191C1F;cursor:pointer;color:#fff;font:9px/1 sans-serif">×</button></div>
+<div style="position:absolute;left:18%;top:96px;z-index:{{ z.cards }};animation:cvPop 180ms cubic-bezier(0.34,1.56,0.64,1) both;width:min(84%,300px);border:2px solid var(--ink);box-shadow:6px 6px 0 var(--ink);background:var(--card)">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:var(--mint);border-bottom:2px solid var(--ink);display:flex;align-items:center;gap:8px;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace">CARDS</span><span style="flex:1"></span><button onClick="{{ min.cards }}" title="Minimize" style="width:14px;height:14px;padding:0;background:var(--mint);border:1px solid var(--ink);cursor:pointer"></button><button onClick="{{ close.cards }}" title="Close" style="width:14px;height:14px;padding:0;background:var(--red);border:1px solid var(--ink);cursor:pointer;color:#fff;font:9px/1 sans-serif">×</button></div>
 <div style="padding:14px;display:flex;flex-direction:column;gap:10px">
-<div style="border:2px solid #191C1F;background:#3DDC84;padding:12px;display:flex;flex-direction:column;gap:10px;box-shadow:3px 3px 0 #191C1F">
+<div style="border:2px solid var(--ink);background:#3DDC84;padding:12px;display:flex;flex-direction:column;gap:10px;box-shadow:3px 3px 0 var(--ink);color:var(--on-acc)">
 <div style="display:flex;justify-content:space-between;font:8px/1.6 'Press Start 2P',monospace"><span>BANK. VIRTUAL</span><span>SHOPPING</span></div>
 <span style="font:26px/1 VT323,monospace;letter-spacing:1px">•••• •••• •••• 9012</span>
 <div style="display:flex;gap:18px;font:20px/1 VT323,monospace"><span>LIMIT $500/day</span><span>EXP 10/2029</span></div>
 </div>
-<span style="font:600 11px/1.3 Nunito,sans-serif;text-transform:uppercase;color:#6B7075">Issue, limit or freeze a card in seconds</span>
+<span style="font:600 11px/1.3 Nunito,sans-serif;text-transform:uppercase;color:var(--mut)">Issue, limit or freeze a card in seconds</span>
 </div>
 </div>
 </sc-if>
@@ -98,9 +101,9 @@ window.__resources = {
 <h2 style="margin:0;font:16px/1.8 'Press Start 2P',monospace">EVERYTHING ON ONE DESKTOP</h2>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:24px">
 <sc-for list="{{ features }}" as="f" hint-placeholder-count="4">
-<div style="border:2px solid #191C1F;box-shadow:4px 4px 0 #191C1F;background:#FFFFFF;display:flex;flex-direction:column">
-<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:{{ f.bar }};border-bottom:2px solid #191C1F;display:flex;align-items:center;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">{{ f.title }}</span><span style="width:12px;height:12px;background:#E5484D;border:1px solid #191C1F"></span></div>
-<div style="padding:16px;display:flex;flex-direction:column;gap:8px"><span style="font:24px/1.1 VT323,monospace">{{ f.head }}</span><span style="font:700 14px/1.5 Nunito,sans-serif;color:#6B7075;text-wrap:pretty">{{ f.body }}</span></div>
+<div style="border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);background:var(--card);display:flex;flex-direction:column">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:{{ f.bar }};border-bottom:2px solid var(--ink);display:flex;align-items:center;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">{{ f.title }}</span><span style="width:12px;height:12px;background:var(--red);border:1px solid var(--ink)"></span></div>
+<div style="padding:16px;display:flex;flex-direction:column;gap:8px"><span style="font:24px/1.1 VT323,monospace">{{ f.head }}</span><span style="font:700 14px/1.5 Nunito,sans-serif;color:var(--mut);text-wrap:pretty">{{ f.body }}</span></div>
 </div>
 </sc-for>
 </div>
@@ -109,23 +112,23 @@ window.__resources = {
 <section id="business" style="max-width:1200px;margin:0 auto;padding:56px 24px 24px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:40px;align-items:start">
 <div style="display:flex;flex-direction:column;gap:16px">
 <h2 style="margin:0;font:16px/1.8 'Press Start 2P',monospace">RUN A SHOP, NOT A SPREADSHEET</h2>
-<p style="margin:0;font:700 16px/1.55 Nunito,sans-serif;color:#6B7075;max-width:480px;text-wrap:pretty">Create a business with its own accounts and team roles. Send invoices, pay staff in one batch, and require a second approver above a threshold you set.</p>
-<div style="display:flex;gap:8px;flex-wrap:wrap"><sc-for list="{{ roles }}" as="r" hint-placeholder-count="4"><span style="font:700 12px/1 Nunito,sans-serif;text-transform:uppercase;border:2px dashed #191C1F;padding:6px 10px;background:#FFFFFF">{{ r }}</span></sc-for></div>
+<p style="margin:0;font:700 16px/1.55 Nunito,sans-serif;color:var(--mut);max-width:480px;text-wrap:pretty">Create a business with its own accounts and team roles. Send invoices, pay staff in one batch, and require a second approver above a threshold you set.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><sc-for list="{{ roles }}" as="r" hint-placeholder-count="4"><span style="font:700 12px/1 Nunito,sans-serif;text-transform:uppercase;border:2px dashed var(--ink);padding:6px 10px;background:var(--card)">{{ r }}</span></sc-for></div>
 </div>
-<div style="border:2px solid #191C1F;box-shadow:6px 6px 0 #191C1F;background:#FFFFFF">
-<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#DFF7E9;border-bottom:2px solid #191C1F;display:flex;align-items:center;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">PAYROLL — DIAMOND MART</span></div>
+<div style="border:2px solid var(--ink);box-shadow:6px 6px 0 var(--ink);background:var(--card)">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:var(--mint);border-bottom:2px solid var(--ink);display:flex;align-items:center;padding:0 8px"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">PAYROLL — DIAMOND MART</span></div>
 <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
-<div style="border:2px solid #191C1F;box-shadow:2px 2px 0 #191C1F;background:#FFFFFF;padding:10px 12px;font:22px/1.25 VT323,monospace;white-space:pre-wrap">@alex_builds 250
+<div style="border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink);background:var(--card);padding:10px 12px;font:22px/1.25 VT323,monospace;white-space:pre-wrap">@alex_builds 250
 @sis_mc 300 bonus
 @miner_42 180</div>
-<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span style="font:20px/1 VT323,monospace">3 people · $730.00</span><button style="font:8px/1.6 'Press Start 2P',monospace;padding:8px 16px;border:2px solid #191C1F;background:#3DDC84;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-active="transform:translate(3px,3px);box-shadow:none">RUN PAYROLL</button></div>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span style="font:20px/1 VT323,monospace">3 people · $730.00</span><button style="font:8px/1.6 'Press Start 2P',monospace;padding:8px 16px;border:2px solid var(--ink);background:#3DDC84;box-shadow:3px 3px 0 var(--ink);cursor:pointer;color:var(--on-acc)" style-active="transform:translate(3px,3px);box-shadow:none">RUN PAYROLL</button></div>
 </div>
 </div>
 </section>
 
 <section id="developers" style="max-width:1200px;margin:0 auto;padding:56px 24px 72px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:40px;align-items:start">
-<div style="border:2px solid #191C1F;box-shadow:6px 6px 0 #191C1F;background:#191C1F;color:#FFFFFF;order:0">
-<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#3DDC84;border-bottom:2px solid #191C1F;display:flex;align-items:center;padding:0 8px;color:#191C1F"><span style="font:9px/1.6 'Press Start 2P',monospace">TERMINAL</span></div>
+<div style="border:2px solid var(--ink);box-shadow:6px 6px 0 var(--ink);background:var(--term);color:#FFFFFF;order:0">
+<div data-handle="1" style="cursor:grab;user-select:none;touch-action:none;height:30px;background:#3DDC84;border-bottom:2px solid var(--ink);display:flex;align-items:center;padding:0 8px;color:var(--on-acc)"><span style="font:9px/1.6 'Press Start 2P',monospace">TERMINAL</span></div>
 <div style="padding:16px;font:20px/1.3 VT323,monospace;white-space:pre-wrap;overflow-wrap:anywhere"><span style="color:#3DDC84">$</span> POST /merchant/v1/checkouts
   amount: 1200.00
   description: "Netherite pickaxe"
@@ -133,41 +136,41 @@ window.__resources = {
 </div>
 <div style="display:flex;flex-direction:column;gap:16px">
 <h2 style="margin:0;font:16px/1.8 'Press Start 2P',monospace">TAKE PAYMENTS VIA API AND CARD</h2>
-<p style="margin:0;font:700 16px/1.55 Nunito,sans-serif;color:#6B7075;max-width:480px;text-wrap:pretty">Scoped API keys, hosted checkout pages, charges with capture, void and refund. Webhooks are signed with HMAC-SHA256 so you can trust every event.</p>
+<p style="margin:0;font:700 16px/1.55 Nunito,sans-serif;color:var(--mut);max-width:480px;text-wrap:pretty">Scoped API keys, hosted checkout pages, charges with capture, void and refund. Webhooks are signed with HMAC-SHA256 so you can trust every event.</p>
 <a href="#" style="font:9px/1.6 'Press Start 2P',monospace">READ THE API DOCS &gt;&gt;</a>
 </div>
 </section>
 
-<footer style="border-top:2px solid #191C1F;background:#DFF7E9">
+<footer style="border-top:2px solid var(--ink);background:var(--mint)">
 <div style="max-width:1200px;margin:0 auto;padding:18px 24px;display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between">
 <span style="font:10px/1.6 'Press Start 2P',monospace">BANK.</span>
 <span style="font:20px/1 VT323,monospace">··· Dollars are an in-game currency. Not a real bank. ···</span>
 </div>
 </footer>
-<div style="position:fixed;left:0;right:0;bottom:150px;height:40px;border-top:2px solid #191C1F;background:#DFF7E9;z-index:21;display:flex;align-items:center;gap:6px;padding:0 8px;box-sizing:border-box">
-<button onClick="{{ toggleStart }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:4px 12px;border:2px solid #191C1F;background:#191C1F;color:#FFFFFF;box-shadow:2px 2px 0 #3DDC84;cursor:pointer" style-active="transform:translate(2px,2px);box-shadow:none">BANK.</button>
-<sc-for list="{{ taskbar }}" as="t" hint-placeholder-count="2"><button onClick="{{ t.go }}" style="font:8px/1.6 'Press Start 2P',monospace;padding:4px 10px;border:2px solid #191C1F;background:{{ t.bg }};box-shadow:{{ t.shadow }};cursor:pointer;color:#191C1F">{{ t.label }}</button></sc-for>
+<div style="position:fixed;left:0;right:0;bottom:150px;height:40px;border-top:2px solid var(--ink);background:var(--mint);z-index:21;display:flex;align-items:center;gap:6px;padding:0 8px;box-sizing:border-box">
+<button onClick="{{ toggleStart }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:4px 12px;border:2px solid var(--ink);background:var(--term);color:#FFFFFF;box-shadow:2px 2px 0 #3DDC84;cursor:pointer" style-active="transform:translate(2px,2px);box-shadow:none">BANK.</button>
+<sc-for list="{{ taskbar }}" as="t" hint-placeholder-count="2"><button onClick="{{ t.go }}" style="font:8px/1.6 'Press Start 2P',monospace;padding:4px 10px;border:2px solid var(--ink);background:{{ t.bg }};box-shadow:{{ t.shadow }};cursor:pointer;color:var(--fg)">{{ t.label }}</button></sc-for>
 <span style="flex:1"></span>
-<span style="font:20px/1 VT323,monospace;padding:2px 10px;border:2px inset #191C1F;background:#FFFFFF">{{ clock }}</span>
+<span style="font:20px/1 VT323,monospace;padding:2px 10px;border:2px inset var(--ink);background:var(--card)">{{ clock }}</span>
 </div>
 <sc-if value="{{ startOpen }}" hint-placeholder-val="{{ false }}">
-<div style="position:fixed;left:8px;bottom:192px;width:220px;z-index:22;border:2px solid #191C1F;box-shadow:4px 4px 0 #191C1F;background:#FFFFFF;animation:cvPop 160ms cubic-bezier(0.34,1.56,0.64,1) both">
-<div style="background:#191C1F;color:#FFFFFF;padding:8px 10px;font:9px/1.6 'Press Start 2P',monospace">BANK.</div>
-<sc-for list="{{ startItems }}" as="si" hint-placeholder-count="5"><button onClick="{{ si.go }}" style="all:unset;display:block;width:100%;box-sizing:border-box;padding:9px 12px;font:800 14px/1 Nunito,sans-serif;cursor:pointer;border-bottom:1px dashed #191C1F" style-hover="background:#DFF7E9">{{ si.label }}</button></sc-for>
+<div style="position:fixed;left:8px;bottom:192px;width:220px;z-index:22;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);background:var(--card);animation:cvPop 160ms cubic-bezier(0.34,1.56,0.64,1) both">
+<div style="background:var(--term);color:#FFFFFF;padding:8px 10px;font:9px/1.6 'Press Start 2P',monospace">BANK.</div>
+<sc-for list="{{ startItems }}" as="si" hint-placeholder-count="5"><button onClick="{{ si.go }}" style="all:unset;display:block;width:100%;box-sizing:border-box;padding:9px 12px;font:800 14px/1 Nunito,sans-serif;cursor:pointer;border-bottom:1px dashed var(--ink)" style-hover="background:var(--mint)">{{ si.label }}</button></sc-for>
 </div>
 </sc-if>
 <sc-if value="{{ modalOpen }}" hint-placeholder-val="{{ false }}">
 <div onClick="{{ backdropClick }}" style="position:fixed;inset:0;z-index:9000;background:rgba(25,28,31,0.45);display:grid;place-items:center;padding:24px;box-sizing:border-box">
-<div role="dialog" aria-modal="true" aria-label="Not open yet" style="width:min(100%,380px);border:2px solid #191C1F;box-shadow:6px 6px 0 #191C1F;background:#FFFFFF;animation:cvPop 180ms cubic-bezier(0.34,1.56,0.64,1) both">
-<div style="height:30px;background:#E5484D;border-bottom:2px solid #191C1F;display:flex;align-items:center;gap:8px;padding:0 8px;color:#fff"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">NOTICE</span><button onClick="{{ closeModal }}" title="Close" style="width:14px;height:14px;padding:0;background:#FFFFFF;border:1px solid #191C1F;cursor:pointer;color:#191C1F;font:9px/1 sans-serif">×</button></div>
+<div role="dialog" aria-modal="true" aria-label="Not open yet" style="width:min(100%,380px);border:2px solid var(--ink);box-shadow:6px 6px 0 var(--ink);background:var(--card);animation:cvPop 180ms cubic-bezier(0.34,1.56,0.64,1) both">
+<div style="height:30px;background:var(--red);border-bottom:2px solid var(--ink);display:flex;align-items:center;gap:8px;padding:0 8px;color:#fff"><span style="font:9px/1.6 'Press Start 2P',monospace;flex:1">NOTICE</span><button onClick="{{ closeModal }}" title="Close" style="width:14px;height:14px;padding:0;background:var(--card);border:1px solid var(--ink);cursor:pointer;color:var(--fg);font:9px/1 sans-serif">×</button></div>
 <div style="padding:22px 18px;display:flex;flex-direction:column;gap:18px;align-items:flex-start">
 <span style="font:34px/1.1 VT323,monospace">Wait, we're not open yet.</span>
-<button onClick="{{ closeModal }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid #191C1F;background:#3DDC84;box-shadow:3px 3px 0 #191C1F;cursor:pointer;color:#191C1F" style-hover="filter:brightness(1.08)" style-active="transform:translate(3px,3px);box-shadow:none">OK</button>
+<button onClick="{{ closeModal }}" style="font:9px/1.6 'Press Start 2P',monospace;padding:10px 16px;border:2px solid var(--ink);background:#3DDC84;box-shadow:3px 3px 0 var(--ink);cursor:pointer;color:var(--on-acc)" style-hover="filter:brightness(1.08)" style-active="transform:translate(3px,3px);box-shadow:none">OK</button>
 </div>
 </div>
 </div>
 </sc-if>
-<div style="position:fixed;left:0;right:0;bottom:0;height:150px;border-top:2px solid #191C1F;background:#FFFFFF;z-index:20;box-shadow:0 -4px 0 rgba(25,28,31,0.08)">{{ belt }}</div>
+<div style="position:fixed;left:0;right:0;bottom:0;height:150px;border-top:2px solid var(--ink);background:var(--card);z-index:20;box-shadow:0 -4px 0 rgba(25,28,31,0.08)">{{ belt }}</div>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script>
@@ -179,7 +182,7 @@ class Component extends DCLogic {
   cutTimers = [];
   logoRef = React.createRef();
   mcPlayer(o) {
-    const e = React.createElement, s = o.s, ink = '#191C1F', skin = `url(${o.skin})`, TT = o.dur;
+    const e = React.createElement, s = o.s, ink = 'var(--ink)', skin = `url(${o.skin})`, TT = o.dur;
     const p3 = { position: 'absolute', transformStyle: 'preserve-3d' };
     const cub = (w, h, d, u, v, k) => {
       const W = w * s, H = h * s, D = d * s;
@@ -201,9 +204,9 @@ class Component extends DCLogic {
         part('h', 4, 0, 8, 8, 8, [0, 0], [32, 0], []), part('b', 4, 8, 8, 12, 4, [16, 16], [16, 32], []),
         part('ra', 0, 8, 4, 12, 4, [40, 16], [40, 32], [`thLegB ${legs}`, arm]), part('la', 12, 8, 4, 12, 4, [32, 48], [48, 48], [`thLegA ${legs}`, arm]),
         part('rl', 4, 20, 4, 12, 4, [0, 16], [0, 32], [`thLegA ${legs}`]), part('ll', 8, 20, 4, 12, 4, [16, 48], [0, 48], [`thLegB ${legs}`])),
-      e('div', { style: { position: 'absolute', left: 8 * s, top: 9 * s, transform: 'translateX(-50%)', zIndex: 2, padding: '3px 6px', background: '#fff', border: `2px solid ${ink}`, boxShadow: `2px 2px 0 ${ink}`, font: "12px/1.6 'Press Start 2P',monospace", color: ink, whiteSpace: 'nowrap', animation: `${o.carry} ${TT} steps(1) 1 forwards` } }, 'BANK.'),
+      e('div', { style: { position: 'absolute', left: 8 * s, top: 9 * s, transform: 'translateX(-50%)', zIndex: 2, padding: '3px 6px', background: 'var(--card)', border: `2px solid ${ink}`, boxShadow: `2px 2px 0 ${ink}`, font: "12px/1.6 'Press Start 2P',monospace", color: ink, whiteSpace: 'nowrap', animation: `${o.carry} ${TT} steps(1) 1 forwards` } }, 'BANK.'),
       e('div', { style: { position: 'absolute', left: 8 * s, top: -24, transform: 'translateX(-50%)', padding: '2px 6px', background: 'rgba(25,28,31,0.75)', color: '#fff', font: '18px/1 VT323,monospace', whiteSpace: 'nowrap' } }, o.name),
-      e('div', { style: { position: 'absolute', left: 16 * s + 6, top: 10, padding: '2px 5px', background: '#fff', border: `2px solid ${ink}`, font: '16px/1 VT323,monospace', color: ink, whiteSpace: 'nowrap', animation: `${o.say} ${TT} linear 1 forwards` } }, o.text));
+      e('div', { style: { position: 'absolute', left: 16 * s + 6, top: 10, padding: '2px 5px', background: 'var(--card)', border: `2px solid ${ink}`, font: '16px/1 VT323,monospace', color: ink, whiteSpace: 'nowrap', animation: `${o.say} ${TT} linear 1 forwards` } }, o.text));
   }
   focusWin = (k) => this.setState(s => ({ open: { ...s.open, [k]: true }, minimized: { ...s.minimized, [k]: false }, order: [...s.order.filter(x => x !== k), k], startOpen: false }));
   goTo = (id) => { const el = document.getElementById(id); if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 20, behavior: 'smooth' }); this.setState({ startOpen: false }); };
@@ -256,7 +259,7 @@ class Component extends DCLogic {
     document.removeEventListener('pointerup', this.onUp); window.removeEventListener('resize', this.onR); clearTimeout(this.lgNext); clearTimeout(this.lgEnd); clearTimeout(this.cutTick); clearTimeout(this.cutTest); (this.cutTimers || []).forEach(clearTimeout); clearTimeout(this.st); clearTimeout(this.jt); clearInterval(this.ck);
   }
   mcActor(o) {
-    const e = React.createElement, s = o.s, ink = '#191C1F', skin = `url(${o.skin})`;
+    const e = React.createElement, s = o.s, ink = 'var(--ink)', skin = `url(${o.skin})`;
     const run = o.run || ((an) => ({ animation: an }));
     const p3 = { position: 'absolute', transformStyle: 'preserve-3d' };
     const cub = (w, h, d, u, v, k) => {
@@ -281,7 +284,7 @@ class Component extends DCLogic {
         part('ra', 0, 8, 4, 12, 4, [40, 16], [40, 32], [...B, ...arm]), part('la', 12, 8, 4, 12, 4, [32, 48], [48, 48], [...A, ...arm]),
         part('rl', 4, 20, 4, 12, 4, [0, 16], [0, 32], A), part('ll', 8, 20, 4, 12, 4, [16, 48], [0, 48], B)),
       o.name && e('div', { style: { position: 'absolute', left: 8 * s, top: o.nameTop == null ? -24 : o.nameTop, transform: 'translateX(-50%)', padding: '2px 6px', background: 'rgba(25,28,31,0.75)', color: '#fff', font: '18px/1 VT323,monospace', whiteSpace: 'nowrap' } }, o.name),
-      bub && e('div', { style: { position: 'absolute', ...(bub.above ? { left: 8 * s, top: -56, transform: 'translateX(-50%)' } : { left: 16 * s + 6, top: 10 }), padding: '2px 5px', background: '#fff', border: `2px solid ${ink}`, font: '16px/1 VT323,monospace', color: ink, whiteSpace: 'nowrap', opacity: 0, ...run(bub.anim) } }, bub.text));
+      bub && e('div', { style: { position: 'absolute', ...(bub.above ? { left: 8 * s, top: -56, transform: 'translateX(-50%)' } : { left: 16 * s + 6, top: 10 }), padding: '2px 5px', background: 'var(--card)', border: `2px solid ${ink}`, font: '16px/1 VT323,monospace', color: ink, whiteSpace: 'nowrap', opacity: 0, ...run(bub.anim) } }, bub.text));
   }
   tickCuts = () => {
     this.cutTick = setTimeout(this.tickCuts, 1000);
@@ -345,10 +348,10 @@ class Component extends DCLogic {
     const e = React.createElement;
     return e('div', { style: { position: 'absolute', left, top, width: size, height: size, animation: `spk 3s ${delay}s infinite`, pointerEvents: 'none' } },
       e('svg', { viewBox: '0 0 20 20', width: size, height: size },
-        e('polygon', { points: '10,0 12,8 20,10 12,12 10,20 8,12 0,10 8,8', fill: color || '#3DDC84', stroke: '#191C1F', strokeWidth: 1 })));
+        e('polygon', { points: '10,0 12,8 20,10 12,12 10,20 8,12 0,10 8,8', style: { fill: color || 'var(--acc)', stroke: 'var(--ink)' }, strokeWidth: 1 })));
   }
   conveyor(width, station) {
-    const e = React.createElement, ink = '#191C1F', grn = '#3DDC84', red = '#E5484D', P = 72, T = '2.4s';
+    const e = React.createElement, ink = 'var(--ink)', grn = '#3DDC84', red = 'var(--red)', P = 72, T = '2.4s';
     const jam = this.state.jam, run = (an) => ({ animation: an, animationPlayState: 'var(--ps)' });
     const n = Math.ceil(width / P) + 4, p = station, sl = -2 * P, BT = 50;
     const slotX = (k) => sl + k * P;
@@ -359,22 +362,22 @@ class Component extends DCLogic {
     const pressX = slotX(p + 1), dropX = slotX(p), scanX = slotX(p + 3), labX = slotX(p + 5);
     const tape = (an) => e('div', { style: { position: 'absolute', left: -2, right: -2, top: -2, height: 8, background: grn, border: `2px solid ${ink}`, ...(an ? run(an) : {}) } });
     const sticker = (an) => e('div', { key: 'st', style: { position: 'absolute', right: 4, top: 10, width: 12, height: 9, background: ink, ...(an ? run(an) : {}) } });
-    const flap = (side) => e('div', { key: side, style: { position: 'absolute', top: -7, [side]: -4, width: 22, height: 5, background: '#fff', border: `2px solid ${ink}`, transform: `rotate(${side === 'left' ? -28 : 28}deg)`, transformOrigin: side === 'left' ? 'right bottom' : 'left bottom' } });
-    const boxes = Array.from({ length: n }, (_, i) => e('div', { key: i, style: { position: 'absolute', left: i * P, top: 0, width: 40, height: 32, background: '#fff', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, ...(gaps.includes(i) ? { opacity: 0 } : {}), ...(kick && i === p + 2 ? run(`cvGone ${T} linear 1 forwards`) : {}), ...(thief && thief.phase === 1 && i === tIdx ? run(`cvGone ${T} linear 1 forwards`) : {}), ...(jam && i === p ? { animation: 'cvShake .25s linear infinite' } : {}) } },
+    const flap = (side) => e('div', { key: side, style: { position: 'absolute', top: -7, [side]: -4, width: 22, height: 5, background: 'var(--card)', border: `2px solid ${ink}`, transform: `rotate(${side === 'left' ? -28 : 28}deg)`, transformOrigin: side === 'left' ? 'right bottom' : 'left bottom' } });
+    const boxes = Array.from({ length: n }, (_, i) => e('div', { key: i, style: { position: 'absolute', left: i * P, top: 0, width: 40, height: 32, background: 'var(--card)', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, ...(gaps.includes(i) ? { opacity: 0 } : {}), ...(kick && i === p + 2 ? run(`cvGone ${T} linear 1 forwards`) : {}), ...(thief && thief.phase === 1 && i === tIdx ? run(`cvGone ${T} linear 1 forwards`) : {}), ...(jam && i === p ? { animation: 'cvShake .25s linear infinite' } : {}) } },
       i <= p ? [flap('left'), flap('right')] : null,
       i > p ? tape() : i === p ? tape(`cvLid ${T} steps(1) infinite`) : null,
       i > p + 4 ? sticker() : i === p + 4 ? sticker(`cvLid ${T} steps(1) infinite`) : null,
       e('div', { key: 'l', style: { position: 'absolute', left: 5, bottom: 3, font: '13px/1 VT323,monospace', color: ink } }, '$')));
-    const head = (x, w, label) => e('div', { key: label, style: { position: 'absolute', left: x - (w - 40) / 2, top: 6, width: w, height: 12, background: '#F4F5F6', border: `2px solid ${ink}`, boxSizing: 'border-box', font: "6px/8px 'Press Start 2P',monospace", textAlign: 'center', color: ink } }, label);
+    const head = (x, w, label) => e('div', { key: label, style: { position: 'absolute', left: x - (w - 40) / 2, top: 6, width: w, height: 12, background: 'var(--bg)', border: `2px solid ${ink}`, boxSizing: 'border-box', font: "6px/8px 'Press Start 2P',monospace", textAlign: 'center', color: ink } }, label);
     const ram = (x, color) => [
       e('div', { key: 'r' + x, style: { position: 'absolute', left: x + 18, top: 18, width: 4, height: 16, background: ink, ...run(`cvPress ${T} steps(4) infinite`) } }),
       e('div', { key: 'p' + x, style: { position: 'absolute', left: x - 4, top: 22, width: 48, height: 10, background: color, border: `2px solid ${ink}`, boxSizing: 'border-box', ...run(`cvPress ${T} steps(4) infinite`) } })];
-    const gear = (x, y, s, rev) => e('div', { key: 'g' + x, style: { position: 'absolute', left: x, top: y, width: s, height: s, borderRadius: '50%', border: `3px dashed ${ink}`, boxSizing: 'border-box', background: '#fff', ...run(`cvSpin ${rev ? 1.6 : 1.2}s linear infinite ${rev ? 'reverse' : ''}`) } });
+    const gear = (x, y, s, rev) => e('div', { key: 'g' + x, style: { position: 'absolute', left: x, top: y, width: s, height: s, borderRadius: '50%', border: `3px dashed ${ink}`, boxSizing: 'border-box', background: 'var(--card)', ...run(`cvSpin ${rev ? 1.6 : 1.2}s linear infinite ${rev ? 'reverse' : ''}`) } });
     const fits = (x) => x > -40 && x < width - 40;
     const hud = jam ? `HALTED · ${jam.code}` : 'RUNNING';
-    return e('div', { style: { position: 'absolute', inset: 0, overflow: 'hidden', '--p': P + 'px', '--ps': jam ? 'paused' : 'running', background: jam ? 'repeating-linear-gradient(45deg,#fff 0 14px,#FDECEC 14px 28px)' : '#fff' } },
+    return e('div', { style: { position: 'absolute', inset: 0, overflow: 'hidden', '--p': P + 'px', '--ps': jam ? 'paused' : 'running', background: jam ? 'repeating-linear-gradient(45deg,var(--card) 0 14px,var(--jam) 14px 28px)' : 'var(--card)' } },
       e('div', { style: { position: 'absolute', left: 0, right: 0, top: 0, height: 6, background: ink } }),
-      fits(dropX) && [head(dropX, 48, 'FILL'), e('div', { key: 'd', style: { position: 'absolute', left: dropX + 14, top: 20, width: 12, height: 9, background: '#fff', border: `2px solid ${ink}`, ...run(`cvDrop ${T} linear infinite`) } })],
+      fits(dropX) && [head(dropX, 48, 'FILL'), e('div', { key: 'd', style: { position: 'absolute', left: dropX + 14, top: 20, width: 12, height: 9, background: 'var(--card)', border: `2px solid ${ink}`, ...run(`cvDrop ${T} linear infinite`) } })],
       fits(pressX) && [head(pressX, 56, 'SEAL'), ...ram(pressX, grn)],
       fits(scanX) && [head(scanX, 48, 'QC'), e('div', { key: 'sc', style: { position: 'absolute', left: scanX + 6, top: 18, width: 28, height: 30, background: `linear-gradient(180deg, ${jam || kick ? red : grn}, transparent)`, ...run('cvScan 1.2s ease-in-out infinite') } })],
       fits(labX) && [head(labX, 56, 'STAMP'), ...ram(labX, ink)],
@@ -383,11 +386,11 @@ class Component extends DCLogic {
       multi && multi.phase !== 'ride' && this.mcActor({ key: 'mm' + multi.id, skin: '/static/Multiman155-skin.png', s: 3, x: multi.x, y: 20, d: multi.d, dur: '6.4s', move: 'mmMove', turn: 'mmTurn', walking: multi.walking, run, head: [{ a: 'mmNod 0.8s ease-in-out 3.6s 3 both', o: '50% 100%' }], name: 'Multiman155', nameTop: -18 }),
       kick && fits(scanX) && [
         e('div', { key: 'k' + kick.id, style: { position: 'absolute', left: scanX - 34, top: BT + 4, width: 30, height: 10, background: red, border: `2px solid ${ink}`, boxSizing: 'border-box', ...run(`cvKick ${T} steps(3) 1 forwards`) } }),
-        e('div', { key: 'f' + kick.id, style: { position: 'absolute', left: scanX, top: BT, width: 40, height: 32, background: '#fff', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, zIndex: 1, ...run(`cvFall ${T} cubic-bezier(.5,0,.9,.6) 1 forwards`) } },
+        e('div', { key: 'f' + kick.id, style: { position: 'absolute', left: scanX, top: BT, width: 40, height: 32, background: 'var(--card)', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, zIndex: 1, ...run(`cvFall ${T} cubic-bezier(.5,0,.9,.6) 1 forwards`) } },
           e('div', { style: { position: 'absolute', left: -2, right: -2, top: -2, height: 8, background: grn, border: `2px solid ${ink}` } }),
           e('div', { style: { position: 'absolute', left: 5, bottom: 3, font: '13px/1 VT323,monospace', color: ink } }, '$')),
         e('div', { key: 'x' + kick.id, style: { position: 'absolute', left: scanX - 18, top: 20, padding: '2px 4px', background: red, color: '#fff', border: `2px solid ${ink}`, font: "6px/1.6 'Press Start 2P',monospace", whiteSpace: 'nowrap', zIndex: 2, ...run(`cvFlash ${T} steps(1) 1 forwards`) } }, 'REJECTED')],
-      e('div', { style: { position: 'absolute', left: 0, right: 0, top: BT + 32, height: 12, border: `2px solid ${ink}`, background: `repeating-linear-gradient(90deg, ${ink} 0 2px, #fff 2px 18px)`, ...run(`cvTread ${T} linear infinite`) } }),
+      e('div', { style: { position: 'absolute', left: 0, right: 0, top: BT + 32, height: 12, border: `2px solid ${ink}`, background: `repeating-linear-gradient(90deg, ${ink} 0 2px, var(--card) 2px 18px)`, ...run(`cvTread ${T} linear infinite`) } }),
       thief && this.thiefEl(sl + (tIdx + 1) * P + 20 - 24, width, thief.id),
       Array.from({ length: Math.ceil(width / 144) + 1 }, (_, k) => gear(k * 144 + 40, BT + 46, 18, k % 2)),
       e('div', { style: { position: 'absolute', left: 0, right: 0, top: BT + 66, height: 2, background: ink } }),
@@ -395,17 +398,17 @@ class Component extends DCLogic {
         e('span', { style: { width: 10, height: 10, flex: 'none', border: `2px solid ${ink}`, background: grn, ...(jam ? { animation: 'cvSiren .5s steps(1) infinite' } : {}) } }),
         e('span', { style: { font: "7px/1.6 'Press Start 2P',monospace" } }, 'LINE 7 · ' + hud),
         e('span', null, 'PACKED ' + String(this.state.packed).padStart(6, '0')),
-        e('span', { style: { color: '#6B7075' } }, 'REJECTED ' + this.state.rejects),
-        e('span', { style: { color: '#6B7075' } }, 'STOLEN ' + this.state.stolen),
-        e('span', { style: { color: '#6B7075' } }, 'INCIDENTS ' + this.state.incidents)),
-      jam && e('div', { style: { position: 'absolute', right: 16, top: 12, width: 250, maxWidth: 'calc(100% - 32px)', border: `2px solid ${ink}`, boxShadow: `4px 4px 0 ${ink}`, background: '#fff', animation: 'cvPop 160ms cubic-bezier(0.34,1.56,0.64,1) both', zIndex: 2 } },
+        e('span', { style: { color: 'var(--mut)' } }, 'REJECTED ' + this.state.rejects),
+        e('span', { style: { color: 'var(--mut)' } }, 'STOLEN ' + this.state.stolen),
+        e('span', { style: { color: 'var(--mut)' } }, 'INCIDENTS ' + this.state.incidents)),
+      jam && e('div', { style: { position: 'absolute', right: 16, top: 12, width: 250, maxWidth: 'calc(100% - 32px)', border: `2px solid ${ink}`, boxShadow: `4px 4px 0 ${ink}`, background: 'var(--card)', animation: 'cvPop 160ms cubic-bezier(0.34,1.56,0.64,1) both', zIndex: 2 } },
         e('div', { style: { height: 22, background: red, borderBottom: `2px solid ${ink}`, display: 'flex', alignItems: 'center', padding: '0 6px', color: '#fff', font: "7px/1.6 'Press Start 2P',monospace" } }, 'ERROR ' + jam.code),
         e('div', { style: { padding: '8px 10px', display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' } },
           e('span', { style: { font: '18px/1.05 VT323,monospace', color: ink } }, jam.msg),
           e('button', { onClick: this.clearJam, style: { flex: 'none', font: "7px/1.6 'Press Start 2P',monospace", padding: '6px 8px', border: `2px solid ${ink}`, background: grn, boxShadow: `2px 2px 0 ${ink}`, cursor: 'pointer', color: ink } }, 'RETRY'))));
   }
   thiefEl(x, width, id) {
-    const e = React.createElement, s = 3, ink = '#191C1F', TT = '7.2s', skin = 'url(/static/xEndeavour-skin.png)';
+    const e = React.createElement, s = 3, ink = 'var(--ink)', TT = '7.2s', skin = 'url(/static/xEndeavour-skin.png)';
     const run = (an) => ({ animation: an, animationPlayState: 'var(--ps)' });
     const p3 = { position: 'absolute', transformStyle: 'preserve-3d' };
     const cub = (w, h, d, u, v, k) => {
@@ -434,11 +437,11 @@ class Component extends DCLogic {
         part('la', 12, 8, 4, 12, 4, [32, 48], [48, 48], [`thLegA ${legs}`, `thArm ${TT} linear 1 forwards`]),
         part('rl', 4, 20, 4, 12, 4, [0, 16], [0, 32], [`thLegA ${legs}`]),
         part('ll', 8, 20, 4, 12, 4, [16, 48], [0, 48], [`thLegB ${legs}`])),
-      e('div', { style: { position: 'absolute', left: 4, top: 30, width: 40, height: 32, background: '#fff', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, ...run(`thBox ${TT} steps(1) 1 forwards`) } },
+      e('div', { style: { position: 'absolute', left: 4, top: 30, width: 40, height: 32, background: 'var(--card)', border: `2px solid ${ink}`, boxSizing: 'border-box', boxShadow: `2px 2px 0 ${ink}`, ...run(`thBox ${TT} steps(1) 1 forwards`) } },
         e('div', { style: { position: 'absolute', left: -2, right: -2, top: -2, height: 8, background: '#3DDC84', border: `2px solid ${ink}` } }),
         e('div', { style: { position: 'absolute', right: 4, top: 10, width: 12, height: 9, background: ink } }),
         e('div', { style: { position: 'absolute', left: 5, bottom: 3, font: '13px/1 VT323,monospace', color: ink } }, '$')),
-      e('div', { style: { position: 'absolute', left: -10, top: -22, padding: '2px 5px', background: '#fff', border: `2px solid ${ink}`, font: '16px/1 VT323,monospace', color: ink, whiteSpace: 'nowrap', ...run(`thSay ${TT} linear 1 forwards`) } }, 'xEndeavour: yoink'));
+      e('div', { style: { position: 'absolute', left: -10, top: -22, padding: '2px 5px', background: 'var(--card)', border: `2px solid ${ink}`, font: '16px/1 VT323,monospace', color: ink, whiteSpace: 'nowrap', ...run(`thSay ${TT} linear 1 forwards`) } }, 'xEndeavour: yoink'));
   }
   onCycle = (ev) => ev && (ev.target !== ev.currentTarget || ev.animationName !== 'cvIdx') ? null : this.setState(s => {
     const p = this.station;
@@ -495,6 +498,7 @@ class Component extends DCLogic {
       // Discord OAuth, then the console (/accounts) handles the 2FA code. The account is created on
       // first sign-in, so "open account" and "log in" are the same door.
       login: () => { location.href = '/auth/discord/login'; },
+      toggleTheme: () => window.bankTheme?.toggle(),
       goBusiness: () => { const el = document.getElementById('business'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
       closeModal: () => this.setState({ modalOpen: false }),
       backdropClick: (ev) => { if (ev.target === ev.currentTarget) this.setState({ modalOpen: false }); },
@@ -505,8 +509,8 @@ class Component extends DCLogic {
         { glyph: '▭', label: 'Cards', go: () => this.focusWin('cards') },
         { glyph: '▦', label: 'Payroll', go: () => this.goTo('business') },
         { glyph: '>_', label: 'Terminal', go: () => this.goTo('developers') },
-      ].map(i => ({ ...i, bg: '#FFFFFF', labelBg: '#FFFFFF', labelFg: '#191C1F' })),
-      taskbar: keys.filter(k => st.open[k]).map(k => ({ label: WIN[k], go: () => (k === top ? this.setState(s => ({ minimized: { ...s.minimized, [k]: true } })) : this.focusWin(k)), bg: k === top ? '#FFFFFF' : '#DFF7E9', shadow: k === top ? 'inset 2px 2px 0 rgba(25,28,31,.25)' : '2px 2px 0 #191C1F' })),
+      ].map(i => ({ ...i, bg: 'var(--card)', labelBg: 'var(--card)', labelFg: 'var(--ink)' })),
+      taskbar: keys.filter(k => st.open[k]).map(k => ({ label: WIN[k], go: () => (k === top ? this.setState(s => ({ minimized: { ...s.minimized, [k]: true } })) : this.focusWin(k)), bg: k === top ? 'var(--card)' : 'var(--mint)', shadow: k === top ? 'inset 2px 2px 0 rgba(25,28,31,.25)' : '2px 2px 0 var(--ink)' })),
       startItems: [
         { label: 'Checking', go: () => this.focusWin('checking') }, { label: 'Savings', go: () => this.focusWin('savings') }, { label: 'Cards', go: () => this.focusWin('cards') },
         { label: 'Business', go: () => this.goTo('business') }, { label: 'Developers', go: () => this.goTo('developers') },
@@ -518,20 +522,20 @@ class Component extends DCLogic {
         this.mcPlayer({ key: 'a', skin: '/static/xEndeavour-skin.png', s: lg.s, x: lg.x, y: lg.y, d: lg.d, dur: DUR, move: 'lgAm', turn: 'lgAt', arm: 'lgAa', carry: 'lgAc', say: 'lgAs', name: 'xEndeavour', text: 'yoink' }),
         this.mcPlayer({ key: 'b', skin: '/static/Technofied-skin.png', s: lg.s, x: lg.x, y: lg.y, d: lg.d, dur: DUR, move: 'lgBm', turn: 'lgBt', arm: 'lgBa', carry: 'lgBc', say: 'lgBs', name: 'Technofied', text: 'put it back' })) : null,
       rows: [
-        { who: '@alex_builds', memo: 'redstone parts', amt: '-250.00', color: '#E5484D' },
-        { who: 'DC Treasury', memo: 'in-game deposit', amt: '+3,000.00', color: '#0B7A55' },
-        { who: 'Diamond Mart', memo: 'weekly shift', amt: '+480.00', color: '#0B7A55' },
+        { who: '@alex_builds', memo: 'redstone parts', amt: '-250.00', color: 'var(--bad)' },
+        { who: 'DC Treasury', memo: 'in-game deposit', amt: '+3,000.00', color: 'var(--ok)' },
+        { who: 'Diamond Mart', memo: 'weekly shift', amt: '+480.00', color: 'var(--ok)' },
       ],
       features: [
-        { title: 'ACCOUNTS', bar: '#DFF7E9', head: 'Send to any @handle', body: 'Checking and savings, saved payees, scheduled transfers and monthly statements.' },
-        { title: 'CARDS', bar: '#C9F2DA', head: 'Virtual cards in seconds', body: 'Set per-purchase and daily limits. Freeze a card any time.' },
-        { title: 'LOANS', bar: '#DFF7E9', head: 'Borrow and repay', body: 'Choose where proceeds land and which account repays.' },
-        { title: 'SECURITY', bar: '#C9F2DA', head: '2FA on big moves', body: 'Large payments ask for a code. Withdrawals only go to your verified Minecraft account.' },
+        { title: 'ACCOUNTS', bar: 'var(--mint)', head: 'Send to any @handle', body: 'Checking and savings, saved payees, scheduled transfers and monthly statements.' },
+        { title: 'CARDS', bar: 'var(--mint2)', head: 'Virtual cards in seconds', body: 'Set per-purchase and daily limits. Freeze a card any time.' },
+        { title: 'LOANS', bar: 'var(--mint)', head: 'Borrow and repay', body: 'Choose where proceeds land and which account repays.' },
+        { title: 'SECURITY', bar: 'var(--mint2)', head: '2FA on big moves', body: 'Large payments ask for a code. Withdrawals only go to your verified Minecraft account.' },
       ],
       roles: ['Owner', 'Admin', 'Accountant', 'Viewer'],
       belt: this.conveyor(Math.max(w, 400), Math.max(3, Math.round(w / 72 / 2) - 3)),
       spark1: this.spark('88%', -14, 26, 0),
-      spark2: this.spark(-12, 300, 18, 1.2, '#191C1F'),
+      spark2: this.spark(-12, 300, 18, 1.2, 'var(--ink)'),
     };
   }
 }

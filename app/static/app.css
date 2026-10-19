@@ -1,11 +1,11 @@
 @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&family=Nunito:wght@600;700;800&display=swap');
+@import url('theme.css');
 /* Same look as the landing page (landing.dc.html) and the account mockup: pixel type, ink
    borders with hard shadows, mint window title bars on a grid background. */
-:root{--bg:#F4F5F6;--fg:#191C1F;--ink:#191C1F;--mut:#6B7075;--line:#191C1F;--acc:#3DDC84;--mint:#DFF7E9;--mint2:#C9F2DA;--bad:#E5484D;--ok:#0B7A55;--card:#FFFFFF;
-  --pixel:'Press Start 2P',monospace;--digits:VT323,monospace}
+:root{--pixel:'Press Start 2P',monospace;--digits:VT323,monospace}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;color:var(--fg);font:700 15px/1.45 Nunito,system-ui,sans-serif;
-  background-color:var(--bg);background-image:linear-gradient(rgba(25,28,31,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(25,28,31,.05) 1px,transparent 1px);background-size:32px 32px}
+  background-color:var(--bg);background-image:linear-gradient(var(--gridline) 1px,transparent 1px),linear-gradient(90deg,var(--gridline) 1px,transparent 1px);background-size:32px 32px}
 a{color:var(--fg)} a:hover{color:var(--ok)}
 .wrap{max-width:1000px;margin:0 auto;padding:16px 16px 60px}
 h1{font:16px/1.6 var(--pixel);margin:8px 0;text-transform:uppercase}
@@ -16,11 +16,11 @@ h2{font:9px/1.6 var(--pixel);margin:0 0 10px;text-transform:uppercase}
 .top{border-bottom:2px solid var(--ink);background:var(--card)}
 .top .bar,.top nav,.desk{max-width:1240px;margin:0 auto;width:100%;padding-left:24px;padding-right:24px}
 .top .bar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-top:12px;padding-bottom:12px}
-.top h1{margin:0} .top .who{font:20px/1 var(--digits);color:var(--mut);flex:1;min-width:160px}
-.top .badge{font:800 12px/1 Nunito,sans-serif;padding:5px 10px;border:2px solid var(--ink);background:var(--acc)}
+.top h1{margin:0} .top .theme-toggle{flex:none} .top .who{font:20px/1 var(--digits);color:var(--mut);flex:1;min-width:160px}
+.top .badge{font:800 12px/1 Nunito,sans-serif;padding:5px 10px;border:2px solid var(--ink);background:var(--acc);color:var(--on-acc)}
 nav{display:flex;gap:8px;flex-wrap:wrap;padding-bottom:12px}
 nav button{font:8px/1.6 var(--pixel);text-transform:uppercase;padding:8px 12px}
-nav button.on{background:var(--acc);box-shadow:none;transform:translate(3px,3px)}
+nav button.on{background:var(--acc);color:var(--on-acc);box-shadow:none;transform:translate(3px,3px)}
 .desk{flex:1;position:relative;padding-top:28px;padding-bottom:40px}
 .desk>.err:empty{display:none} .desk>.err{font:20px/1.1 var(--digits);margin:0 0 16px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px;align-items:start}
@@ -35,7 +35,7 @@ nav button.on{background:var(--acc);box-shadow:none;transform:translate(3px,3px)
 body.dragging,body.dragging *{cursor:grabbing!important}
 .box>h2 .aux{margin-left:auto;font:20px/1 var(--digits);text-transform:none}
 .lights{margin-left:auto;display:flex;gap:6px} .aux+.lights{margin-left:4px}
-.lights i{width:12px;height:12px;border:1px solid var(--ink);background:var(--acc)} .lights i+i{background:var(--bad)}
+.lights i{width:12px;height:12px;border:1px solid var(--ink);background:var(--acc)} .lights i+i{background:var(--red)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
 
 input,select,textarea{font:700 15px/1.3 Nunito,sans-serif;color:var(--fg);background:var(--card);border:2px solid var(--ink);padding:7px 9px;border-radius:0;max-width:100%}
@@ -43,14 +43,14 @@ input:focus,select:focus,textarea:focus{outline:none;box-shadow:3px 3px 0 var(--
 button{font:8px/1.6 var(--pixel);text-transform:uppercase;color:var(--fg);background:var(--card);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:9px 14px;border-radius:0;cursor:pointer;max-width:100%}
 button:hover{filter:brightness(.97)} button:active{transform:translate(3px,3px);box-shadow:none}
 button:disabled{cursor:default;color:var(--mut);box-shadow:none;transform:translate(3px,3px);filter:none}
-button.pri{background:var(--acc)} button.pri:hover{filter:brightness(1.08)}
-button.danger{background:var(--bad);color:#fff}
+button.pri{background:var(--acc);color:var(--on-acc)} button.pri:hover{filter:brightness(1.08)}
+button.danger{background:var(--red);color:var(--on-acc)}
 
 .acct{display:flex;justify-content:space-between;gap:10px;border:2px solid var(--ink);border-left-width:8px;background:var(--bg);padding:8px 10px;margin:8px 0;cursor:pointer}
 .acct:hover{background:var(--card)} .acct.sel{background:var(--card);border-left-color:var(--acc);box-shadow:3px 3px 0 var(--acc)}
 .num{font:24px/1 var(--digits)}
 table{width:100%;border-collapse:collapse}
-td,th{border-bottom:1px dashed var(--ink);padding:6px 5px;text-align:left;vertical-align:top}
+td,th{border-bottom:1px dashed var(--rule);padding:6px 5px;text-align:left;vertical-align:top}
 th{font:7px/1.6 var(--pixel);text-transform:uppercase;border-bottom:2px solid var(--ink)}
 td.n,th.n{text-align:right} td.n{font:20px/1 var(--digits)}
 .neg{color:var(--bad)} .pos{color:var(--ok)}
@@ -60,7 +60,7 @@ code,pre{font:18px/1.2 var(--digits);background:var(--mint);padding:1px 5px;word
 pre{padding:10px;overflow:auto;white-space:pre-wrap;border:2px solid var(--ink)}
 
 /* a game command to copy (app.js command()) */
-.cmd{display:flex;align-items:center;gap:10px;margin:8px 0 12px;padding:6px 6px 6px 10px;background:var(--ink);color:var(--acc);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--acc)}
+.cmd{display:flex;align-items:center;gap:10px;margin:8px 0 12px;padding:6px 6px 6px 10px;background:var(--term);color:var(--acc);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--acc)}
 .cmd .prompt{font:20px/1 var(--digits)}
 .cmd code{flex:1;min-width:0;background:none;color:inherit;font-size:22px;padding:0;user-select:all}
 .cmd button{flex:none;font-size:7px;padding:6px 8px;box-shadow:none;border-color:var(--card)}
@@ -86,42 +86,42 @@ ol.steps{margin:0 0 10px;padding-left:22px} ol.steps li{margin:4px 0}
 
 /* the packing line (console.js) */
 .belt{position:relative;flex:none;height:150px;overflow:hidden;border-top:2px solid var(--ink);background:var(--card);--p:72px;font:18px/1 var(--digits)}
-.belt.jam{background:repeating-linear-gradient(45deg,#fff 0 14px,#FDECEC 14px 28px)}
+.belt.jam{background:repeating-linear-gradient(45deg,var(--card) 0 14px,var(--jam) 14px 28px)}
 .belt.jam .line *{animation-play-state:paused!important}
 .belt .line{position:absolute;inset:0}
 .belt .line div,.belt .line i{position:absolute;box-sizing:border-box}
 .belt .rail{left:0;right:0;top:0;height:6px;background:var(--ink)}
 .belt .head{top:6px;height:12px;background:var(--bg);border:2px solid var(--ink);font:6px/8px var(--pixel);text-align:center}
-.belt .drop{top:20px;width:12px;height:9px;background:#fff;border:2px solid var(--ink);animation:cvDrop 2.4s linear infinite}
+.belt .drop{top:20px;width:12px;height:9px;background:var(--card);border:2px solid var(--ink);animation:cvDrop 2.4s linear infinite}
 .belt .rod{top:18px;width:4px;height:16px;background:var(--ink);animation:cvPress 2.4s steps(4) infinite}
 .belt .ram{top:22px;width:48px;height:10px;border:2px solid var(--ink);animation:cvPress 2.4s steps(4) infinite}
 .belt .scan{top:18px;width:28px;height:30px;background:linear-gradient(180deg,var(--acc),transparent);animation:cvScan 1.2s ease-in-out infinite}
 .belt.jam .scan,.belt.kick .scan{background:linear-gradient(180deg,var(--bad),transparent)}
 .belt .track{top:50px;height:32px;animation:cvIdx 2.4s linear infinite}
-.belt .cbox{top:0;width:40px;height:32px;background:#fff;border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink)}
+.belt .cbox{top:0;width:40px;height:32px;background:var(--card);border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink)}
 .belt .cbox b{position:absolute;left:5px;bottom:3px;font:13px/1 var(--digits);font-weight:400}
 .belt .cbox.gone{animation:cvGone 2.4s linear 1 forwards}
 .belt .tape{left:-2px;right:-2px;top:-2px;height:8px;background:var(--acc);border:2px solid var(--ink)}
 .belt .stk{right:4px;top:10px;width:12px;height:9px;background:var(--ink)}
 .belt .late{animation:cvLid 2.4s steps(1) infinite}
-.belt .flap{top:-7px;width:22px;height:5px;background:#fff;border:2px solid var(--ink)}
+.belt .flap{top:-7px;width:22px;height:5px;background:var(--card);border:2px solid var(--ink)}
 .belt .flap.l{left:-4px;transform:rotate(-28deg);transform-origin:right bottom} .belt .flap.r{right:-4px;transform:rotate(28deg);transform-origin:left bottom}
 .belt .fx{inset:0}
-.belt .kicker{left:calc(var(--qc) - 34px);top:54px;width:30px;height:10px;background:var(--bad);border:2px solid var(--ink);animation:cvKick 2.4s steps(3) 1 forwards}
+.belt .kicker{left:calc(var(--qc) - 34px);top:54px;width:30px;height:10px;background:var(--red);border:2px solid var(--ink);animation:cvKick 2.4s steps(3) 1 forwards}
 .belt .fall{left:var(--qc);top:50px;z-index:1;animation:cvFall 2.4s cubic-bezier(.5,0,.9,.6) 1 forwards}
-.belt .flag{left:calc(var(--qc) - 18px);top:20px;padding:2px 4px;background:var(--bad);color:#fff;border:2px solid var(--ink);font:6px/1.6 var(--pixel);white-space:nowrap;z-index:2;animation:cvFlash 2.4s steps(1) 1 forwards}
-.belt .tread{left:0;right:0;height:12px;border:2px solid var(--ink);background:repeating-linear-gradient(90deg,var(--ink) 0 2px,#fff 2px 18px);animation:cvTread 2.4s linear infinite}
-.belt .gear{top:96px;width:18px;height:18px;border-radius:50%;border:3px dashed var(--ink);background:#fff;animation:cvSpin 1.2s linear infinite}
+.belt .flag{left:calc(var(--qc) - 18px);top:20px;padding:2px 4px;background:var(--red);color:#fff;border:2px solid var(--ink);font:6px/1.6 var(--pixel);white-space:nowrap;z-index:2;animation:cvFlash 2.4s steps(1) 1 forwards}
+.belt .tread{left:0;right:0;height:12px;border:2px solid var(--ink);background:repeating-linear-gradient(90deg,var(--ink) 0 2px,var(--card) 2px 18px);animation:cvTread 2.4s linear infinite}
+.belt .gear{top:96px;width:18px;height:18px;border-radius:50%;border:3px dashed var(--ink);background:var(--card);animation:cvSpin 1.2s linear infinite}
 .belt .gear.rev{animation:cvSpin 1.6s linear infinite reverse}
 .belt .floor{left:0;right:0;top:116px;height:2px;background:var(--ink)}
 .belt .hud{position:absolute;left:12px;right:12px;bottom:6px;display:flex;gap:14px;align-items:center;white-space:nowrap;overflow:hidden}
 .belt .hud .px{font:7px/1.6 var(--pixel)}
 .belt .lamp{flex:none;width:10px;height:10px;border:2px solid var(--ink);background:var(--acc)}
 .belt.jam .lamp{animation:cvSiren .5s steps(1) infinite}
-.belt .pop:not(:empty){position:absolute;right:16px;top:12px;width:250px;max-width:calc(100% - 32px);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);background:#fff;z-index:3;animation:cvPop 160ms cubic-bezier(.34,1.56,.64,1) both}
-.belt .pop .bar{height:22px;display:flex;align-items:center;padding:0 6px;background:var(--bad);color:#fff;border-bottom:2px solid var(--ink);font:7px/1.6 var(--pixel)}
+.belt .pop:not(:empty){position:absolute;right:16px;top:12px;width:250px;max-width:calc(100% - 32px);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);background:var(--card);z-index:3;animation:cvPop 160ms cubic-bezier(.34,1.56,.64,1) both}
+.belt .pop .bar{height:22px;display:flex;align-items:center;padding:0 6px;background:var(--red);color:#fff;border-bottom:2px solid var(--ink);font:7px/1.6 var(--pixel)}
 .belt .pop .body{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 10px;line-height:1.05}
-.belt .pop button{flex:none;font-size:7px;padding:6px 8px;background:var(--acc);box-shadow:2px 2px 0 var(--ink)}
+.belt .pop button{flex:none;font-size:7px;padding:6px 8px;background:var(--acc);color:var(--on-acc);box-shadow:2px 2px 0 var(--ink)}
 @media (prefers-reduced-motion:reduce){.belt *{animation-play-state:paused!important}}
 .spark{position:absolute;pointer-events:none;animation:spk 3s infinite} .spark svg{width:100%;height:100%;display:block}
 @media (prefers-reduced-motion:reduce){.spark{animation:none}}
@@ -139,3 +139,23 @@ ol.steps{margin:0 0 10px;padding-left:22px} ol.steps li{margin:4px 0}
 @keyframes cvGone{0%,44%{opacity:1}45%,100%{opacity:0}}
 @keyframes cvFlash{0%,44%{opacity:0}45%,49%{opacity:1}50%,54%{opacity:0}55%,90%{opacity:1}100%{opacity:0}}
 @keyframes cvKick{0%,40%{transform:translateX(-30px)}45%{transform:translateX(6px)}60%,100%{transform:translateX(-30px)}}
+
+/* admin tab (admin.js): sub-tabs, filter rows, logs */
+nav.sub{grid-column:1/-1;padding:0;margin:0}
+nav.sub button{font-size:7px;padding:7px 10px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 12px;padding:8px;border:2px dashed var(--rule);background:var(--bg)}
+.filters input,.filters select{font-size:14px;padding:5px 7px;min-width:0;width:150px}
+.filters input[type=date],.filters input[type=number]{width:140px}
+.filters label{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--mut)}
+.filters button{font-size:7px;padding:7px 10px}
+.mono{font:18px/1.1 var(--digits);word-break:break-all}
+td .row{margin:0;gap:6px} td button{font-size:7px;padding:6px 8px}
+.legs div{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+details summary{cursor:pointer;color:var(--mut);font-size:13px}
+details pre{margin:6px 0 0;max-height:320px;max-width:520px;font-size:16px}
+.pager{justify-content:flex-end}
+.pager button{font-size:7px;padding:7px 10px}
+a.csv{font:8px/1.6 var(--pixel);text-transform:uppercase;text-decoration:none;color:var(--fg);background:var(--card);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);padding:8px 12px}
+a.csv:active{transform:translate(3px,3px);box-shadow:none}
+@media (max-width:600px){.filters input,.filters select{width:100%}}
+td .pill{margin-left:6px}

@@ -14,14 +14,21 @@ export const $ = (s, r = document) => r.querySelector(s);
 export const fmt = (x) => Number(x).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const when = (t) => new Date(t).toLocaleString();
 
-export async function api(path, { method, body, headers } = {}) {
+export async function api(path, { method, body, headers, unlocked } = {}) {
   const r = await fetch(path, {
     method: method || (body !== undefined ? 'POST' : 'GET'),
     headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(headers || {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
-  if (r.status === 202 && data.status === 'step_up_required' && data.retry) return retryWithCode(path, { method, body, headers }, data.challenge_id);
+  // Admin drill-down gate: unlock once (code prompt below), then replay this request once.
+  if (r.status === 428 && data.detail === 'admin_view_locked' && unlocked !== 'late') {
+    // The unlock commits just after its response, so a replay can race it: wait and try once more.
+    if (unlocked) await new Promise((ok) => setTimeout(ok, 400));
+    else await unlockView();
+    return api(path, { method, body, headers, unlocked: unlocked ? 'late' : true });
+  }
+  if (r.status === 202 && data.status === 'step_up_required' && data.retry) return retryWithCode(path, { method, body, headers, unlocked }, data.challenge_id);
   if (r.status === 202 && data.status === 'step_up_required') return stepUp(data.challenge_id);
   if (!r.ok) {
     const d = data.detail;
@@ -73,6 +80,47 @@ async function retryWithCode(path, opts, challenge_id) {
       note = twofaError(e.message) + ' ';
     }
   }
+}
+// One unlock at a time: parallel requests that all hit 428 share this promise, so the admin is
+// asked for a code once. POST /admin/view-unlock goes through the usual 202 retry prompt.
+let unlocking = null;
+export function unlockView() {
+  unlocking ||= api('/admin/view-unlock', { body: {} }).finally(() => { unlocking = null; });
+  return unlocking;
+}
+// '?a=1&b=x' from an object, leaving out empty values ('' when nothing is left).
+export function qs(params) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params || {})) if (v !== '' && v != null && v !== false) p.set(k, v);
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+// Older/newer buttons; a missing handler disables its button.
+export function pager({ prev, next, info, prevText = 'Newer', nextText = 'Older' } = {}) {
+  return h('div', { class: 'row pager' },
+    h('button', { disabled: !prev, onclick: () => prev && prev() }, prevText),
+    info ? h('span', { class: 'mut' }, info) : null,
+    h('button', { disabled: !next, onclick: () => next && next() }, nextText));
+}
+// A CSV download. Fetched rather than followed so a locked drill-down gate (428) can be unlocked
+// first and the error, if any, shows in the message line instead of a raw JSON page.
+export function csvLink(path, params, label = 'Download CSV') {
+  const url = path + qs(params);
+  return h('a', { href: url, class: 'csv', download: '', onclick: (e) => {
+    e.preventDefault();
+    run(async () => {
+      let r = await fetch(url);
+      if (r.status === 428) { await unlockView(); r = await fetch(url); }
+      if (!r.ok) {
+        const d = (await r.json().catch(() => ({}))).detail;
+        throw new Error(typeof d === 'string' ? d : `download failed (${r.status})`);
+      }
+      const name = /filename="?([^";]+)"?/.exec(r.headers.get('content-disposition') || '')?.[1] || path.split('/').pop();
+      const href = URL.createObjectURL(await r.blob());
+      const a = h('a', { href, download: name }); document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 10_000);
+    }, 'Download started.');
+  } }, label);
 }
 let msgEl;
 export function setMsgEl(el) { msgEl = el; }

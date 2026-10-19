@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Statement</title><link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png"><link rel="icon" type="image/png" sizes="512x512" href="/static/icon-512.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="/static/app.css"></head><body><div class="wrap" id="root"></div>
+<title>Statement</title><link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png"><link rel="icon" type="image/png" sizes="512x512" href="/static/icon-512.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="/static/app.css"><script src="/static/theme.js"></script></head><body><div class="wrap" id="root"></div><div class="themefoot" data-theme-toggle></div>
 <script type="module">import { h, $, fmt, api, when } from '/static/lib.js';
 const token = location.pathname.split('/').pop(); const root = $('#root');
 let s; try { s = await api('/api/statements/' + token); } catch (e) { root.replaceChildren(h('h1', {}, 'Statement not found')); throw e; }

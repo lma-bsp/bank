@@ -6,6 +6,7 @@ the flow that minted it (`purpose`)."""
 
 import hashlib
 import json
+import logging
 import secrets
 from dataclasses import dataclass
 
@@ -16,6 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app import db
 from app.auth import client_ip
 from app.services import discord
+from app.services.audit import audit
+
+log = logging.getLogger("bank.twofa")
 
 CODE_LENGTH = 6
 CODE_TTL_SECONDS = 300
@@ -185,6 +189,7 @@ async def verify(
     *,
     purposes: tuple[str, ...],
     customer_id=None,
+    request=None,
 ) -> Verified:
     """Consume the challenge or raise 401 bad_code / 429 too_many_attempts /
     410 expired|already_used|unknown.
@@ -222,6 +227,21 @@ async def verify(
                     {"i": challenge_id},
                 )
             ).scalar_one()
+            # Same connection as the count, so the log row survives the rollback with it; in a
+            # savepoint so a failed log row can never undo the attempt count.
+            try:
+                async with c2.begin_nested():
+                    await audit(
+                        c2,
+                        actor_kind="anonymous" if row[2] == LOGIN else "customer",
+                        actor_id=None if row[2] == LOGIN else str(row[0]),
+                        action="sec.code_locked" if attempts >= row[6] else "sec.bad_code",
+                        target=str(row[0]),
+                        detail={"purpose": row[2], "attempts": attempts},
+                        request=request,
+                    )
+            except Exception:
+                log.exception("bad-code audit failed")
         if attempts >= row[6]:
             raise HTTPException(429, "too_many_attempts")
         raise HTTPException(401, "bad_code")

@@ -1,5 +1,6 @@
 import { h, $, fmt, when, api, say, run, setMsgEl, table, twofaError } from './lib.js';
 import { windows, belt, spark } from './console.js';
+import { adminView } from './admin.js';
 
 const root = $('#root');
 let me = null, cfg = {}, accts = [], sel = null, tab = 'accounts', msg;
@@ -23,11 +24,11 @@ function shell(body) {
   root.replaceChildren(
     h('header', { class: 'top' },
       h('div', { class: 'bar' }, h('h1', {}, 'Bank'), h('span', { class: 'who' }, `··· welcome back, @${me.handle} ···`),
-        me.discord ? h('span', { class: 'badge' }, '2FA ON') : null,
+        me.discord ? h('span', { class: 'badge' }, '2FA ON') : null, bankTheme.button(),
         h('button', { onclick: async () => { await api('/auth/logout', { body: {} }); me = null; render(); } }, 'Sign out')),
       h('nav', {}, tabs.map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, l, pageOff(k) ? ' (off)' : '')))),
     h('main', { class: 'desk' }, msg, body,
-      spark('right:4px;top:10px;width:22px;height:22px'), spark('left:4px;top:60%;width:16px;height:16px;animation-delay:1.3s', '#191C1F')),
+      spark('right:4px;top:10px;width:22px;height:22px'), spark('left:4px;top:60%;width:16px;height:16px;animation-delay:1.3s', 'var(--ink)')),
     belt());
   windows(body);
 }
@@ -39,7 +40,7 @@ async function render() {
   if (!accts.find((a) => a.account_id === sel)) sel = accts[0]?.account_id;
   if (!visibleTabs().some(([k]) => k === tab)) tab = 'accounts';
   const view = { accounts: accountsView, cards: cardsView, loans: loansView, business: businessView,
-    withdraw: withdrawView, security: securityView, admin: adminView }[tab] || accountsView;
+    withdraw: withdrawView, security: securityView, admin: () => adminView({ render, cfg, me, say }) }[tab] || accountsView;
   shell(h('div', {}));
   const body = await view();
   shell(body);
@@ -75,7 +76,7 @@ function loginView() {
 // Signed-out screens: one centered window under the logo, same chrome as the landing page.
 function gate(box) {
   root.replaceChildren(h('div', { class: 'gate' }, h('h1', {}, 'Bank'), box,
-    h('div', { class: 'foot' }, '··· Dollars are an in-game currency. Not a real bank. ···')), belt());
+    h('div', { class: 'foot' }, '··· Dollars are an in-game currency. Not a real bank. ···'), h('div', { class: 'themefoot' }, bankTheme.button())), belt());
 }
 
 // Second step of Discord login, as on the Exchange: 6-digit code from the bot's DM, auto-submit,
@@ -402,7 +403,7 @@ function advisementView() {
 
       h('label', { class: 'ack' }, ack, ' I have read this. I understand that a weekly 0.01 payment carrying my encrypted balances is sent to my Minecraft account and can be read by the bank, and by the Government if the bank is dissolved, seized or closed.'),
       h('div', { class: 'row' }, go), err),
-    h('div', { class: 'foot' }, '··· Dollars are an in-game currency. Not a real bank. ···')), belt());
+    h('div', { class: 'foot' }, '··· Dollars are an in-game currency. Not a real bank. ···'), h('div', { class: 'themefoot' }, bankTheme.button())), belt());
 }
 
 // Security tab: the long-form explanation of the balance notes, for anyone who wants the detail.
@@ -527,107 +528,6 @@ async function securityView() {
         ` Visible to other users as @${me.handle}`),
       h('p', { class: 'mut' }, me.visible ? 'Anyone can pay you by @handle and sees your handle in their history.'
         : 'Hidden. Nobody can pay you by @handle, only by account number, and others see "private" instead of your handle.')));
-}
-
-// ------------------------------------------------------------------------------ admin
-async function adminView() {
-  const [s, loans, held, unm, custs, audit] = await Promise.all([api('/admin/summary'), api('/admin/loans'), api('/admin/withdrawals'), api('/admin/deposits/unmatched'), api('/admin/customers'), api('/admin/audit?limit=30')]);
-  const dcs = await api('/admin/dc/status').catch(() => ({ enabled: false }));
-  const dd = h('input', { placeholder: '@handle or number' }), da = h('input', { type: 'number', placeholder: 'amount' });
-  const rc = h('input', { placeholder: 'rail client id (e.g. exchange)' }), rw = h('input', { placeholder: 'webhook url (https)' }), out = h('div', {});
-  const row = (...c) => h('div', { class: 'row' }, ...c);
-  return h('div', {},
-    await adminPagesBox(), await adminProductsBox(), await adminMethodsBox(), await adminNoteScheduleBox(),
-    h('div', { class: 'box' }, h('h2', {}, 'Health'), table([{ t: 'Metric', f: (r) => r[0] }, { t: 'Value', n: 1, f: (r) => r[1], cls: (r) => (['ledger drift', 'balance note mismatches'].includes(r[0]) && Number(r[1]) ? 'neg' : '') }],
-      [['customer balances', fmt(s.customer_balances)], ['loans outstanding', fmt(s.loans_outstanding)], ['net deposited via rails', fmt(s.net_deposited)], ['pending loans', s.pending_loans], ['held withdrawals', s.held_withdrawals], ['unmatched deposits', s.unmatched_deposits], ['ledger drift', s.drift], ['balance notes checked', s.notes_checked], ['balance note mismatches', s.note_mismatches], ['DC Treasury', dcs.enabled ? (dcs.healthy ? `ok · balance ${dcs.deposit_account_balance} · ${dcs.links} linked · ${dcs.unmatched} unmatched` : 'UNHEALTHY') : 'not connected']])),
-    h('div', { class: 'box' }, h('h2', {}, 'Loan applications'), table([{ t: 'Who', f: (l) => '@' + l.customer }, { t: 'Product', f: (l) => l.product }, { t: 'Amount', n: 1, f: (l) => fmt(l.principal) }, { t: 'Score', n: 1, f: (l) => l.score },
-      { t: '', f: (l) => row(h('button', { class: 'pri', onclick: () => run(async () => { await api(`/admin/loans/${l.loan_id}/approve`, { body: {} }); render(); }) }, 'approve'), h('button', { onclick: () => run(async () => { await api(`/admin/loans/${l.loan_id}/reject`, { body: {} }); render(); }) }, 'reject')) }], loans)),
-    h('div', { class: 'box' }, h('h2', {}, 'Held withdrawals (outcome unknown, check the rail first)'), table([{ t: 'Amount', n: 1, f: (w) => fmt(w.amount) }, { t: 'To', f: (w) => w.destination }, { t: 'Error', f: (w) => w.error || '' },
-      { t: '', f: (w) => row(h('button', { onclick: () => run(async () => { await api(`/admin/withdrawals/${w.withdrawal_id}/resolve`, { body: { outcome: 'completed' } }); render(); }) }, 'it went through'), h('button', { class: 'danger', onclick: () => run(async () => { await api(`/admin/withdrawals/${w.withdrawal_id}/resolve`, { body: { outcome: 'refund' } }); render(); }) }, 'refund')) }], held)),
-    h('div', { class: 'box' }, h('h2', {}, 'Unmatched deposits'), table([{ t: 'Rail', f: (d) => d.rail }, { t: 'When', f: (d) => when(d.created) },
-      { t: 'From', f: (d) => d.payer_handle ? `@${d.payer_handle}` + (d.payer_name ? ` (${d.payer_name})` : '') : (d.payer_name || d.payer || '') },
-      { t: 'Memo', f: (d) => d.memo || d.reference || '' }, { t: 'Amount', n: 1, f: (d) => fmt(d.amount) }, { t: 'Parked because', cls: () => 'mut', f: (d) => d.reason || '' },
-      { t: '', f: (d) => h('button', { onclick: () => { const t = prompt('Credit to (@handle or 10-digit account number)', d.payer_handle ? `@${d.payer_handle}` : ''); if (t) run(async () => { await api('/admin/deposits/resolve', { body: { rail: d.rail, external_id: d.external_id, destination: t } }); render(); }, 'Deposit credited.'); } }, 'assign') }], unm)),
-    h('div', { class: 'box' }, h('h2', {}, 'Customers'), table([{ t: 'Handle', f: (c) => '@' + c.handle }, { t: 'Role', f: (c) => c.role }, { t: 'Status', f: (c) => c.status }, { t: 'Discord', f: (c) => (c.discord_id ? 'yes' : '') },
-      { t: '', f: (c) => h('button', { onclick: () => run(async () => { await api(`/admin/customers/${c.customer_id}/status`, { body: { status: c.status === 'active' ? 'frozen' : 'active' } }); render(); }) }, c.status === 'active' ? 'freeze' : 'unfreeze') }], custs)),
-    h('div', { class: 'box' }, h('h2', {}, 'Tools'),
-      row('Mock deposit (dev only):', dd, da, h('button', { onclick: () => run(async () => { const r = await api('/admin/dev/mock-deposit', { body: { destination: dd.value, amount: da.value } }); say(r.status, true); render(); }) }, 'Deposit')),
-      row('New partner rail client:', rc, rw, h('button', { onclick: () => run(async () => { const r = await api('/admin/rail-clients', { body: { client_id: rc.value, label: rc.value, webhook_url: rw.value || null } }); out.replaceChildren(h('pre', {}, JSON.stringify(r, null, 2))); }) }, 'Create')), out),
-    h('div', { class: 'box' }, h('h2', {}, 'Audit log'), table([{ t: 'When', f: (a) => when(a.ts) }, { t: 'Action', f: (a) => a.action }, { t: 'Target', f: (a) => a.target || '' }], audit)));
-}
-
-// Inputs for the admin settings boxes. Rates are shown in percent and sent as fractions; an
-// empty box means "none" for nullable fields and 0 otherwise.
-const numIn = (v, { rate, width = '90px', ph = '' } = {}) => h('input', { type: 'number', step: 'any', min: '0', placeholder: ph, style: `width:${width}`,
-  value: v == null ? '' : rate ? +(Number(v) * 100).toFixed(4) : +Number(v) });
-const numOut = (el, { rate, nullable } = {}) => (el.value === '' ? (nullable ? null : '0') : rate ? String(Number(el.value) / 100) : el.value);
-
-// The weekly 0.01 payout that carries a fresh balance note to every linked player with money.
-async function adminNoteScheduleBox() {
-  const s = await api('/admin/note-schedule');
-  const on = h('input', { type: 'checkbox', checked: s.enabled });
-  const day = h('select', {}, DAYS.map((d, i) => h('option', { value: i, selected: i === s.weekday }, d)));
-  const hour = h('select', {}, Array.from({ length: 24 }, (_, i) => h('option', { value: i, selected: i === s.hour }, `${String(i).padStart(2, '0')}:00 UTC`)));
-  const last = s.last_result ? Object.entries(s.last_result).map(([k, v]) => `${v} ${k}`).join(', ') : '';
-  return h('div', { class: 'box' }, h('h2', {}, 'Weekly balance note'),
-    h('p', { class: 'mut' }, 'Once a week every linked player whose own accounts hold more than 0 is sent 0.01 from their checking, with an encrypted note of their balances as the memo (more 0.01 parts if it does not fit one memo). This is separate from withdrawals, which carry their own note. If the time has already passed this week when you turn it on, it goes out within a minute.'),
-    !s.notes_on ? h('p', { class: 'err' }, 'Balance notes are off on this server (BANK_NOTE_KEY is not set), so nothing is sent.') : null,
-    h('div', { class: 'row' }, h('label', {}, on, ' On'), 'every', day, 'at', hour,
-      h('button', { class: 'pri', onclick: () => run(async () => {
-        await api('/admin/note-schedule', { method: 'PUT', body: { enabled: on.checked, weekday: Number(day.value), hour: Number(hour.value) } });
-        await render(); say('Schedule saved.', true);
-      }) }, 'Save')),
-    h('p', { class: 'mut' }, s.enabled ? `Next: ${when(s.next_run)}.` : 'Off.', s.last_run ? ` Last: ${when(s.last_run)}${last ? ' (' + last + ')' : ''}.` : ' Never run.'));
-}
-
-async function adminPagesBox() {
-  const p = await api('/admin/pages');
-  const names = { cards: 'Cards', loans: 'Loans', business: 'Business', withdraw: 'Withdraw' };
-  const checks = p.pages.map((k) => h('label', {}, h('input', { type: 'checkbox', value: k, checked: !p.disabled.includes(k) }), ' ', names[k] || k, ' '));
-  return h('div', { class: 'box' }, h('h2', {}, 'Pages'),
-    h('p', { class: 'mut' }, 'Unticked pages are hidden from customers and their API is switched off. Accounts, Security and Admin are always on. You still see every page.'),
-    h('div', { class: 'row' }, checks, h('button', { class: 'pri', onclick: () => run(async () => {
-      const r = await api('/admin/pages', { method: 'PUT', body: { disabled: checks.map((l) => l.firstChild).filter((c) => !c.checked).map((c) => c.value) } });
-      cfg.disabled_pages = r.disabled; await render(); say('Pages saved.', true);
-    }) }, 'Save')));
-}
-
-const PRODUCT_COLS = [
-  ['interest_rate_apy', 'APY %', { rate: true }], ['daily_out_limit', 'Daily out limit', { nullable: true, ph: 'none' }],
-  ['overdraft_limit', 'Overdraft limit', {}], ['overdraft_apr', 'Overdraft APR %', { rate: true }],
-  ['monthly_fee', 'Monthly fee', {}], ['monthly_fee_waive_min', 'Waived at balance ≥', { nullable: true, ph: 'never' }],
-  ['transfer_fee_flat', 'Transfer fee', {}], ['transfer_fee_pct', 'Transfer fee %', { rate: true }],
-];
-async function adminProductsBox() {
-  const products = await api('/admin/products');
-  return h('div', { class: 'box' }, h('h2', {}, 'Account products'),
-    h('p', { class: 'mut' }, 'Terms for every account of a type. Rate and limit changes apply to existing accounts at once, except accounts given their own terms. Fees: the monthly fee is charged on the 1st for the month before; the transfer fee applies when paying someone else (moving money between your own accounts is free).'),
-    table([{ t: 'Type', f: (p) => p.kind }, ...PRODUCT_COLS.map(([k, t]) => ({ t, f: (p) => p.inputs[k] })),
-      { t: '', f: (p) => h('button', { class: 'pri', onclick: () => run(async () => {
-        const body = Object.fromEntries(PRODUCT_COLS.map(([k, , o]) => [k, numOut(p.inputs[k], o)]));
-        const r = await api(`/admin/products/${p.kind}`, { method: 'PUT', body });
-        await render(); say(`Saved ${p.kind}. ${r.accounts_updated} account(s) updated.`, true);
-      }) }, 'Save') }],
-    products.map((p) => ({ ...p, inputs: Object.fromEntries(PRODUCT_COLS.map(([k, , o]) => [k, numIn(p[k], o)])) }))));
-}
-
-async function adminMethodsBox() {
-  const methods = await api('/admin/withdrawal-methods');
-  const rows = methods.map((m) => ({ ...m,
-    on: h('input', { type: 'checkbox', checked: m.enabled }),
-    lbl: h('input', { value: m.label || '', placeholder: m.key, maxlength: 40, style: 'width:130px' }),
-    nt: h('input', { value: m.note || '', placeholder: 'shown to customers', maxlength: 200, style: 'width:180px' }),
-    lo: numIn(m.min_amount, { ph: 'none' }), hi: numIn(m.max_amount, { ph: 'none' }),
-    ff: numIn(m.fee_flat, { width: '70px' }), fp: numIn(m.fee_pct, { rate: true, width: '70px' }) }));
-  return h('div', { class: 'box' }, h('h2', {}, 'Withdrawal methods'),
-    h('p', { class: 'mut' }, 'Methods connected on this server. A disabled method disappears from the Withdraw page. The fee is added on top of the amount and refunded if the withdrawal fails.'),
-    table([{ t: 'On', f: (m) => m.on }, { t: 'Method', f: (m) => m.key + (m.linked_minecraft ? ' (to linked Minecraft)' : '') }, { t: 'Name', f: (m) => m.lbl }, { t: 'Note', f: (m) => m.nt },
-      { t: 'Min', f: (m) => m.lo }, { t: 'Max', f: (m) => m.hi }, { t: 'Fee', f: (m) => m.ff }, { t: 'Fee %', f: (m) => m.fp },
-      { t: '', f: (m) => h('button', { class: 'pri', onclick: () => run(async () => {
-        await api(`/admin/withdrawal-methods/${m.key}`, { method: 'PUT', body: { enabled: m.on.checked, label: m.lbl.value.trim() || null, note: m.nt.value.trim() || null,
-          min_amount: numOut(m.lo, { nullable: true }), max_amount: numOut(m.hi, { nullable: true }), fee_flat: numOut(m.ff), fee_pct: numOut(m.fp, { rate: true }) } });
-        await render(); say(`Saved ${m.label || m.key}.`, true);
-      }) }, 'Save') }], rows));
 }
 
 boot();

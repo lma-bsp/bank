@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Invoice</title><link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png"><link rel="icon" type="image/png" sizes="512x512" href="/static/icon-512.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="/static/app.css"></head><body><div class="wrap" id="root"></div>
+<title>Invoice</title><link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png"><link rel="icon" type="image/png" sizes="512x512" href="/static/icon-512.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="stylesheet" href="/static/app.css"><script src="/static/theme.js"></script></head><body><div class="wrap" id="root"></div><div class="themefoot" data-theme-toggle></div>
 <script type="module">import { h, $, fmt, api, say, run, setMsgEl } from '/static/lib.js';
 const token = location.pathname.split('/').pop(); const root = $('#root'); const msg = h('div', { class: 'err' }); setMsgEl(msg);
 let i; try { i = await api('/api/invoices/' + token); } catch (e) { root.replaceChildren(h('h1', {}, 'Invoice not found')); throw e; }

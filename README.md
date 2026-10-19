@@ -39,6 +39,11 @@ Config is in `.env` (never committed). Key settings: `BANK_DEV_LOGIN` (prototype
 in production), `BANK_DISCORD_*` + `BANK_ADMIN_DISCORD_IDS` (real login, below),
 `BANK_STEP_UP_THRESHOLD` (default 500).
 
+Admin drill-down (a customer's or account's detail, history and the ledger CSV) is locked per
+session: `POST /admin/view-unlock` with a step-up code opens it for `BANK_ADMIN_VIEW_MINUTES`
+(default 15), `POST /admin/view-lock` closes it, and a locked call returns 428
+`admin_view_locked`. List views are not gated.
+
 Nginx on the host (`/etc/nginx/sites-enabled/bank-tls.conf`) only terminates TLS and proxies;
 there is no basic auth any more. It serves the styled HTTP error pages itself, so they also show
 while the app is down: edit `scripts/build_err_pages.py`, run it, then
@@ -93,9 +98,13 @@ BANK_DEV_LOGIN=false
 
 ## Connecting the Exchange
 
-1. As a bank admin, create the partner (the secret is shown once):
-   Admin tab → "New partner rail client", e.g. id `exchange`, webhook `https://market.installe.us/...`
-   (https only, public address only). Note the settlement account id it returns.
+1. Create the partner (the secret is shown once). Either
+   `docker compose exec api python -m app.cli ensure-exchange [webhook_url]`, or as an admin
+   `POST /admin/exchange/ensure` `{"webhook_url": ...}` (step-up code). Both create client id
+   `exchange` with a settlement account nicknamed "TSEInvestmentBank / Exchange" (adopting an
+   orphaned one if it exists), print JSON with `account_id` and `number`, and are idempotent:
+   later runs return `"created": false` and no secret. Webhooks are https only, public address
+   only. (Admin tab → "New partner rail client" still creates arbitrary partners.)
 2. On the Exchange, set `BANK_RAIL_URL=https://bank.installe.us`, `BANK_RAIL_CLIENT_ID=exchange`,
    `BANK_RAIL_SECRET=<secret>` (Doppler), then register the source (kept disabled until ready):
    ```sql
@@ -137,9 +146,18 @@ Because those funds belong to the Exchange's reserves, the bank enforces these i
 * **The rail refuses to start while `BANK_DEV_LOGIN` is on** (prototype login lets anyone who
   reaches the site sign in as any user, admin included). Override only with
   `BANK_DC_ALLOW_WITH_DEV_LOGIN=true`, which you should not do.
-* **Foreign traffic is skipped:** payments whose memo starts with `BANK_DC_IGNORE_MEMO_PREFIXES`
-  (default `Auto-sweep`, the Exchange's own sweeps) or come from `BANK_DC_IGNORE_PAYERS` are never
-  credited, parked or used for linking.
+* **The Exchange's own traffic is mirrored onto its account:** sweeps in from TSEInvestmentBank
+  (memo prefixes `BANK_DC_EXCHANGE_IN_PREFIXES`, default `Auto-sweep deposit`) credit the
+  `exchange` settlement account, and its outbound treasury actions (`BANK_DC_EXCHANGE_OUT_PREFIXES`,
+  default `TSE withdrawal,TSEGovtBank Reserve,Business withdrawal`) debit it, even past zero. Each
+  DC txn posts once (`rail_transactions` rail `dc_exchange`); they never count toward
+  `rail_backing`, so customers can never withdraw the Exchange's money. A move that cannot post
+  (no client yet, frozen account) stays `parked` and is retried while in the overlap window.
+  History before the poller saw it: `docker compose exec api python -m app.cli backfill-exchange`
+  (safe to re-run).
+* **Foreign traffic is skipped:** other payments whose memo starts with
+  `BANK_DC_IGNORE_MEMO_PREFIXES` (default `Auto-sweep`) or come from `BANK_DC_IGNORE_PAYERS` are
+  never credited, parked or used for linking.
 * A rotated token on the Exchange side invalidates the copy in the bank's `.env`. Update it and
   restart if DC calls start failing with 401.
 
@@ -169,7 +187,13 @@ BANK_DC_FIRM_NAME=TSEGovtBank
   destination); it can be paid out as soon as it is linked. A 4xx from DC reverses the
   withdrawal; a timeout, 5xx or 409 is `held` for an admin, because the money may have moved.
 * **Check it:** Admin -> Health shows balance, linked count and unmatched count, and
-  `GET /admin/dc/status` returns the same.
+  `GET /admin/dc/status` returns the same. `GET /admin/treasury` shows system, partner and
+  liability balances, the DC float against `rails.rail_backing`, and the last reconcile;
+  `GET /admin/treasury/reconcile` runs the ledger check on demand.
+* **Watched firms (read-only):** `BANK_DC_WATCH_FIRMS=Name:accountId:token,...` (e.g.
+  `TSEInvestmentBank:103837:<token>`) adds those firms' live DC balances to the treasury view.
+  The tokens are only used for `getBalance`, never for payouts, and never appear in responses
+  or logs. Results are cached 60s because they share the 100/min `getBalance` budget.
 * Token rotation is not automated (the Exchange stores rotated tokens in its DB). If the token is
   rotated, update `.env` and restart.
 

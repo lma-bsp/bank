@@ -6,8 +6,18 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from sqlalchemy import text
 
-from app import auth
-from app.api import accounts, admin, auth_routes, business, lending, merchant, rails_api
+from app import auth, ratelimit
+from app.api import (
+    accounts,
+    admin,
+    admin_treasury,
+    admin_views,
+    auth_routes,
+    business,
+    lending,
+    merchant,
+    rails_api,
+)
 from app.api import cards as cards_api
 from app.db import SessionLocal, apply_migrations
 from app.services import cards, dc_treasury
@@ -53,6 +63,24 @@ async def security_headers(request, call_next):
     return response
 
 
+@app.exception_handler(ratelimit.RateLimited)
+async def rate_limited(request, exc: ratelimit.RateLimited):
+    from app.services.audit import audit_detached
+
+    # Throttled per bucket and address: a flood is one row a minute, not one per request.
+    await audit_detached(
+        actor_kind="anonymous",
+        actor_id=None,
+        action="sec.rate_limited",
+        target=exc.bucket,
+        detail={"path": request.url.path},
+        request=request,
+        throttle=f"rl:{exc.bucket}:{auth.client_ip(request)}",
+    )
+    # Same body and headers as FastAPI's default HTTPException handler.
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+
 @app.exception_handler(StepUpRequired)
 async def step_up_required(_, exc: StepUpRequired):
     # The same request, repeated with X-Step-Up-Challenge and X-Step-Up-Code, goes through.
@@ -70,6 +98,8 @@ for r in (
     merchant.router,
     lending.router,
     rails_api.router,
+    admin_views.router,
+    admin_treasury.router,
     admin.router,
 ):
     app.include_router(r)

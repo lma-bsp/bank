@@ -344,6 +344,15 @@ async def reconcile_notes(conn: AsyncConnection) -> dict:
     return await notes.reconcile(conn, rails.get_rail("dc_treasury"))
 
 
+async def prune_rail_events(conn: AsyncConnection, now: datetime) -> int:
+    """rail_events is operational and high volume; audit_log (append-only) keeps the money trail."""
+    return (
+        await conn.execute(
+            text("DELETE FROM rail_events WHERE ts < :cut"), {"cut": now - timedelta(days=90)}
+        )
+    ).rowcount
+
+
 # --- daily runner --------------------------------------------------------------------------
 
 
@@ -359,6 +368,7 @@ async def run_daily(conn: AsyncConnection, now: datetime) -> dict:
         ("statements", lambda: generate_monthly_statements(conn, today)),
         ("reconcile", lambda: reconcile(conn)),
         ("note_reconcile", lambda: reconcile_notes(conn)),
+        ("prune_rail_events", lambda: prune_rail_events(conn, now)),
     ]
     for name, fn in steps:
         done = (

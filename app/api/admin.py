@@ -9,9 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.auth import Customer, get_conn, require_admin
 from app.config import settings
-from app.security import new_token
-from app.services import accounts as accts
-from app.services import lending, notes, rails, settings_admin, webhooks
+from app.services import lending, notes, partners, rails, settings_admin
 from app.services.accounts import admin_step_up
 from app.services.audit import audit
 from app.services.ledger import reverse_journal
@@ -77,33 +75,6 @@ async def summary(
             )
         ),
     }
-
-
-@router.get("/customers")
-async def customers(
-    q: str = "", _: Customer = Depends(require_admin), conn: AsyncConnection = Depends(get_conn)
-) -> list[dict]:
-    rows = (
-        await conn.execute(
-            text(
-                "SELECT customer_id, handle, display_name, role, status, discord_id, created_ts "
-                "FROM customers WHERE handle ILIKE :q OR display_name ILIKE :q ORDER BY created_ts DESC LIMIT 100"
-            ),
-            {"q": f"%{q}%"},
-        )
-    ).all()
-    return [
-        {
-            "customer_id": str(r[0]),
-            "handle": r[1],
-            "display_name": r[2],
-            "role": r[3],
-            "status": r[4],
-            "discord_id": r[5],
-            "created": r[6].isoformat(),
-        }
-        for r in rows
-    ]
 
 
 class Status(BaseModel):
@@ -464,34 +435,6 @@ async def reverse(
     return {"journal_id": str(jid), "created": created}
 
 
-@router.get("/audit")
-async def audit_log(
-    limit: int = 100,
-    _: Customer = Depends(require_admin),
-    conn: AsyncConnection = Depends(get_conn),
-) -> list[dict]:
-    rows = (
-        await conn.execute(
-            text(
-                "SELECT ts, actor_kind, actor_id, action, target, detail FROM audit_log "
-                "ORDER BY audit_id DESC LIMIT :l"
-            ),
-            {"l": min(limit, 500)},
-        )
-    ).all()
-    return [
-        {
-            "ts": r[0].isoformat(),
-            "actor_kind": r[1],
-            "actor_id": r[2],
-            "action": r[3],
-            "target": r[4],
-            "detail": r[5],
-        }
-        for r in rows
-    ]
-
-
 # --- lending -------------------------------------------------------------------------------
 
 
@@ -693,42 +636,9 @@ async def create_rail_client(
     conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
     await admin_step_up(conn, request, admin, body.model_dump())
-    if (
-        await conn.execute(
-            text("SELECT 1 FROM rail_clients WHERE client_id=:c"), {"c": body.client_id}
-        )
-    ).first():
-        raise HTTPException(409, "client exists")
-    acct = await accts.open_account(
-        conn,
-        owner_kind="partner",
-        owner_id=body.client_id,
-        kind="settlement",
-        nickname=body.label or body.client_id,
+    out = await partners.create_rail_client(
+        conn, client_id=body.client_id, label=body.label, webhook_url=body.webhook_url
     )
-    await conn.execute(
-        text("UPDATE accounts SET daily_out_limit=NULL WHERE account_id=:a"), {"a": acct}
-    )
-    secret = "rcs_" + new_token(32)
-    await conn.execute(
-        text(
-            "INSERT INTO rail_clients (client_id, secret, label, account_id) VALUES (:c,:s,:l,:a)"
-        ),
-        {"c": body.client_id, "s": secret, "l": body.label, "a": acct},
-    )
-    out = {
-        "client_id": body.client_id,
-        "secret": secret,
-        "settlement_account_id": str(acct),
-        "note": "secret shown once",
-    }
-    if body.webhook_url:
-        try:
-            out["webhook"] = await webhooks.register(
-                conn, "rail_client", body.client_id, body.webhook_url
-            )
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
     await audit(
         conn,
         actor_kind="customer",

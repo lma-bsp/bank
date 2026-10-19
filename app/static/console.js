@@ -126,6 +126,6 @@ export function belt() {
 // Decorative sparkles, as on the mockup.
 export function spark(style, color = 'var(--acc)') {
   const s = h('div', { class: 'spark', style, 'aria-hidden': 'true' });
-  s.innerHTML = `<svg viewBox="0 0 20 20"><polygon points="10,0 12,8 20,10 12,12 10,20 8,12 0,10 8,8" fill="${color}" stroke="#191C1F" stroke-width="1"/></svg>`;
+  s.innerHTML = `<svg viewBox="0 0 20 20"><polygon points="10,0 12,8 20,10 12,12 10,20 8,12 0,10 8,8" style="fill:${color};stroke:var(--ink)" stroke-width="1"/></svg>`;
   return s;
 }

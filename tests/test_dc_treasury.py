@@ -426,11 +426,25 @@ async def test_foreign_traffic_is_ignored_entirely(new_client, fake, engine):
     sweep = fake.add("5000", memo="Auto-sweep deposit txn 123456", uuid=c.mc)
     assert await poll() == 0
     assert Decimal(await c.balance(c.checking)) == before
-    async with engine.connect() as conn:  # not credited and not even parked
+    async with engine.connect() as conn:  # not credited or parked for a customer...
+        rails_seen = (
+            (
+                await conn.execute(
+                    text("SELECT rail FROM rail_transactions WHERE external_id=:e"),
+                    {"e": str(sweep)},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert rails_seen == ["dc_exchange"]  # ...only mirrored onto the Exchange's account
+    other = fake.add("70", memo="Auto-sweep reserve top-up", uuid=c.mc)  # foreign, not a sweep in
+    assert await poll() == 0
+    async with engine.connect() as conn:
         assert (
             await conn.execute(
                 text("SELECT count(*) FROM rail_transactions WHERE external_id=:e"),
-                {"e": str(sweep)},
+                {"e": str(other)},
             )
         ).scalar_one() == 0
 
@@ -527,3 +541,118 @@ async def test_rate_limited_payout_stays_queued_not_refunded(new_client, fake, f
     ratelimit._buckets.clear()
     await rails.process_withdrawals()
     assert [p["amount"] for p in fake.payouts] == ["7.0000"]
+
+
+# --- the Exchange's own traffic on the shared firm ------------------------------------------
+
+
+async def exchange_account(engine) -> str:
+    from app.services import partners
+
+    async with engine.begin() as conn:
+        out = await partners.ensure_exchange(conn, actor_kind="operator", actor_id=None)
+    return out["account_id"]
+
+
+async def balance_of(engine, account_id) -> Decimal:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(
+                text(
+                    "SELECT COALESCE((SELECT balance FROM account_balances WHERE account_id=:a), 0)"
+                ),
+                {"a": account_id},
+            )
+        ).scalar_one()
+
+
+async def test_exchange_sweeps_and_outbound_actions_move_its_account(fake, engine):
+    acct = await exchange_account(engine)
+    await poll()  # watermark
+    before = await balance_of(engine, acct)
+    backing = None
+    async with engine.connect() as conn:
+        backing = await rails.rail_backing(conn, "dc_treasury")
+    fake.add("1000", memo="Auto-sweep deposit txn 42")
+    fake.add("250.50", memo="Auto-sweep deposit txn 43")
+    fake.add("-300", memo="TSE withdrawal 5c1f")
+    fake.add("-100", memo="TSEGovtBank Reserve 9e2a")
+    fake.add("-50", memo="Business withdrawal")
+    fake.add("-7", memo="bank withdrawal")  # the bank's own payout: not the Exchange's
+    fake.add("-0.01", memo="U44B8sE1G9Dp6wRr")  # a balance note: not the Exchange's
+    assert await poll() == 0  # nothing credited to customers
+    assert await balance_of(engine, acct) == before + Decimal("800.50")
+    async with engine.connect() as conn:
+        # customers' DC withdrawals stay limited to what customers paid in
+        assert await rails.rail_backing(conn, "dc_treasury") == backing
+        ev = (
+            await conn.execute(
+                text(
+                    "SELECT detail FROM rail_events WHERE rail='dc_treasury' AND kind='poll' "
+                    "ORDER BY event_id DESC LIMIT 1"
+                )
+            )
+        ).scalar_one()
+    assert ev["exchange"] == 5
+    # the overlap window re-reads the same items: nothing posts twice
+    await poll()
+    assert await balance_of(engine, acct) == before + Decimal("800.50")
+
+
+async def test_exchange_outflow_may_take_its_account_negative(fake, engine):
+    acct = await exchange_account(engine)
+    await poll()
+    before = await balance_of(engine, acct)
+    big = before + Decimal("1000000")
+    fake.add(f"-{big}", memo="TSEGovtBank Reserve big")
+    await poll()
+    assert await balance_of(engine, acct) == before - big
+    fake.add(f"{big}", memo="Auto-sweep deposit txn back")
+    await poll()
+    assert await balance_of(engine, acct) == before
+
+
+async def test_parked_exchange_move_is_retried(fake, engine):
+    acct = await exchange_account(engine)
+    await poll()
+    before = await balance_of(engine, acct)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE accounts SET status='frozen' WHERE account_id=:a"), {"a": acct}
+        )
+    try:
+        t = fake.add("12", memo="Auto-sweep deposit txn frozen")
+        await poll()
+        assert await balance_of(engine, acct) == before
+        async with engine.connect() as conn:
+            assert (
+                await conn.execute(
+                    text(
+                        "SELECT status FROM rail_transactions WHERE rail='dc_exchange' "
+                        "AND external_id=:e"
+                    ),
+                    {"e": str(t)},
+                )
+            ).scalar_one() == "parked"
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE accounts SET status='active' WHERE account_id=:a"), {"a": acct}
+            )
+    await poll()  # still inside the overlap window: retried and posted
+    assert await balance_of(engine, acct) == before + 12
+
+
+async def test_exchange_backfill_reads_whole_history_once(fake, engine):
+    acct = await exchange_account(engine)
+    before = await balance_of(engine, acct)
+    fake.add("400", memo="Auto-sweep deposit txn old1", minutes_ago=60 * 24 * 90)
+    fake.add("-150", memo="TSE withdrawal old", minutes_ago=60 * 24 * 80)
+    fake.add("99", memo="Business payment: Steve -> TestFirm", minutes_ago=60 * 24 * 70)
+    moves, complete = await fake.rail.exchange_history()
+    assert complete and [m.amount for m in moves] == [Decimal("400"), Decimal("-150")]
+    async with engine.begin() as conn:
+        assert [await rails.record_exchange_move(conn, m) for m in moves] == ["exchange"] * 2
+    async with engine.begin() as conn:
+        assert [await rails.record_exchange_move(conn, m) for m in moves] == ["duplicate"] * 2
+    assert await balance_of(engine, acct) == before + 250

@@ -13,7 +13,7 @@ from app import auth, db, ratelimit
 from app.auth import Customer, client_ip, current_customer, get_conn
 from app.config import settings
 from app.services import discord, twofa
-from app.services.audit import audit
+from app.services.audit import audit, audit_detached
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -103,13 +103,21 @@ async def config(conn: AsyncConnection = Depends(get_conn)) -> dict:
 
 
 @router.get("/me")
-async def me(customer: Customer = Depends(current_customer)) -> dict:
+async def me(request: Request, customer: Customer = Depends(current_customer)) -> dict:
     # Same as the Exchange: someone who gets the blacklist role is signed out everywhere.
     if customer.discord_id and await discord.is_blacklisted(customer.discord_id) is True:
         async with db.engine.begin() as c2:  # own connection: survives the 403 rollback
             await c2.execute(
                 text("DELETE FROM sessions WHERE customer_id = :c"), {"c": customer.customer_id}
             )
+        await audit_detached(
+            actor_kind="customer",
+            actor_id=str(customer.customer_id),
+            action="sec.blacklisted",
+            target=customer.discord_id,
+            detail={"at": "session"},
+            request=request,
+        )
         raise HTTPException(403, "blacklisted")
     return _me(customer)
 
@@ -188,9 +196,16 @@ async def logout(
 
     tok = request.cookies.get(auth.COOKIE)
     if tok:
-        await conn.execute(
-            text("DELETE FROM sessions WHERE token_hash = :h"), {"h": sha256_hex(tok)}
-        )
+        cid = (
+            await conn.execute(
+                text("DELETE FROM sessions WHERE token_hash = :h RETURNING customer_id"),
+                {"h": sha256_hex(tok)},
+            )
+        ).scalar()
+        if cid is not None:
+            await audit(
+                conn, actor_kind="customer", actor_id=str(cid), action="logout", request=request
+            )
     response.delete_cookie(auth.COOKIE, path="/")
     return {"ok": True}
 
@@ -243,6 +258,24 @@ def _back(fragment: dict) -> RedirectResponse:
     return resp
 
 
+async def _fail(
+    conn: AsyncConnection, request: Request, reason: str, discord_id: str | None = None
+) -> RedirectResponse:
+    """Failed sign-in: logged on the request's connection (the redirect commits it; a second
+    pooled connection here would let anonymous callers exhaust the pool), then back to the
+    console with the error code."""
+    await audit(
+        conn,
+        actor_kind="anonymous",
+        actor_id=None,
+        action="sec.login_failed",
+        target=discord_id,
+        detail={"reason": reason},
+        request=request,
+    )
+    return _back({"login_error": reason})
+
+
 @router.get("/discord/callback")
 async def discord_callback(
     request: Request,
@@ -253,7 +286,7 @@ async def discord_callback(
 ) -> RedirectResponse:
     _limit(request)
     if error or not code or not state:
-        return _back({"login_error": "discord_denied"})
+        return await _fail(conn, request, "discord_denied")
     bound = request.cookies.get(STATE_COOKIE)
     fresh = (
         await conn.execute(
@@ -262,17 +295,23 @@ async def discord_callback(
         )
     ).scalar()
     if not fresh or not bound or not secrets.compare_digest(bound, state):
-        return _back({"login_error": "bad_state"})
+        return await _fail(conn, request, "bad_state")
     u = await discord.exchange_identity(code)
     if u is None:
-        return _back({"login_error": "discord_failed"})
+        return await _fail(conn, request, "discord_failed")
 
     blacklisted = await discord.is_blacklisted(u["id"], fresh=True)
     if blacklisted is None:
-        return _back({"login_error": "twofa_bot_unavailable"})
+        return await _fail(conn, request, "twofa_bot_unavailable", u["id"])
     if blacklisted:
         await audit(
-            conn, actor_kind="system", actor_id=None, action="login.blacklisted", target=u["id"]
+            conn,
+            actor_kind="anonymous",
+            actor_id=None,
+            action="sec.blacklisted",
+            target=u["id"],
+            detail={"at": "login"},
+            request=request,
         )
         return _back({"login_error": "blacklisted"})
 
@@ -291,13 +330,13 @@ async def discord_callback(
         await conn.execute(text("SELECT status FROM customers WHERE customer_id=:c"), {"c": cid})
     ).scalar_one()
     if status != "active":
-        return _back({"login_error": "account_" + status})
+        return await _fail(conn, request, "account_" + status, u["id"])
 
     challenge_id, delivery = await twofa.issue(
         conn, customer_id=cid, discord_id=u["id"], purpose=twofa.LOGIN, request=request
     )
     if challenge_id is None:
-        return _back({"login_error": twofa.delivery_error(delivery).detail})
+        return await _fail(conn, request, twofa.delivery_error(delivery).detail, u["id"])
     return _back({"2fa": challenge_id, "expires_in": twofa.CODE_TTL_SECONDS})
 
 
@@ -311,7 +350,9 @@ async def twofa_verify(
     body: Verify, request: Request, response: Response, conn: AsyncConnection = Depends(get_conn)
 ) -> dict:
     _limit(request)
-    v = await twofa.verify(conn, body.challenge_id, body.code, purposes=(twofa.LOGIN,))
+    v = await twofa.verify(
+        conn, body.challenge_id, body.code, purposes=(twofa.LOGIN,), request=request
+    )
     status = (
         await conn.execute(
             text("SELECT status FROM customers WHERE customer_id=:c"), {"c": v.customer_id}
@@ -328,6 +369,7 @@ async def twofa_verify(
         actor_id=str(v.customer_id),
         action="login",
         detail={"ip": client_ip(request)},
+        request=request,
     )
     return {"ok": True}
 

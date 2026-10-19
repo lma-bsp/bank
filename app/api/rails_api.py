@@ -17,6 +17,7 @@ from app.security import verify_signature
 from app.services import accounts as accts
 from app.services import dc_treasury as dc
 from app.services import notes, rails, settings_admin
+from app.services.audit import audit, audit_detached
 
 router = APIRouter(tags=["rails"])
 
@@ -125,6 +126,21 @@ async def my_withdrawals(
 # --- partner API ---------------------------------------------------------------------------
 
 
+async def _auth_failed(request: Request, cid: str, reason: str) -> None:
+    from app.auth import client_ip
+
+    # Detached (the 401 rolls the request back) and throttled per address and reason.
+    await audit_detached(
+        actor_kind="rail_client",
+        actor_id=None,
+        action="sec.rail_auth_failed",
+        target=cid[:64] or None,
+        detail={"reason": reason, "path": request.url.path},
+        request=request,
+        throttle=f"railauth:{client_ip(request)}:{reason}",
+    )
+
+
 async def partner(request: Request, conn: AsyncConnection = Depends(get_conn)):
     """HMAC auth: X-Rail-Client, X-Rail-Timestamp, X-Rail-Signature over `timestamp.body`
     (GET requests sign the raw query string). A signature is accepted once: a captured request
@@ -148,6 +164,7 @@ async def partner(request: Request, conn: AsyncConnection = Depends(get_conn)):
         and verify_signature(row[0], body, request.headers.get("x-rail-timestamp", ""), signature)
     )
     if not ok:
+        await _auth_failed(request, cid, "bad_signature")
         raise HTTPException(401, "bad signature")
     fresh = (
         await conn.execute(
@@ -159,6 +176,7 @@ async def partner(request: Request, conn: AsyncConnection = Depends(get_conn)):
         )
     ).first()
     if not fresh:
+        await _auth_failed(request, cid, "replayed")
         raise HTTPException(401, "replayed request")
     await conn.execute(
         text("DELETE FROM rail_request_log WHERE seen_ts < now() - interval '15 minutes'")
@@ -225,7 +243,10 @@ class PayoutIn(BaseModel):
 
 @router.post("/rail/v1/payouts")
 async def rail_payout(
-    body: PayoutIn, p: dict = Depends(partner), conn: AsyncConnection = Depends(get_conn)
+    body: PayoutIn,
+    request: Request,
+    p: dict = Depends(partner),
+    conn: AsyncConnection = Depends(get_conn),
 ):
     from app.security import sha256_hex
 
@@ -262,6 +283,20 @@ async def rail_payout(
             "VALUES (:c,:k,CAST(:r AS jsonb),:h) ON CONFLICT DO NOTHING"
         ),
         {"c": p["client_id"], "k": body.idempotency_key, "r": json.dumps(resp), "h": request_hash},
+    )
+    await audit(
+        conn,
+        actor_kind="rail_client",
+        actor_id=p["client_id"],
+        action="partner.payout",
+        target=str(dest),
+        detail={
+            "amount": str(accts.money(body.amount)),
+            "destination": body.destination,
+            "journal_id": str(r.journal_id),
+            "idempotency_key": body.idempotency_key,
+        },
+        request=request,
     )
     return resp
 

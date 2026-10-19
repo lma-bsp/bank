@@ -81,7 +81,7 @@ async def create_session(
     await conn.execute(
         text(
             "INSERT INTO sessions (token_hash, customer_id, expires_ts, user_agent, "
-            "twofa_verified) VALUES (:h, :c, :e, :ua, :v)"
+            "twofa_verified, ip_address) VALUES (:h, :c, :e, :ua, :v, :ip)"
         ),
         {
             "h": sha256_hex(token),
@@ -89,6 +89,7 @@ async def create_session(
             "e": datetime.now(UTC) + timedelta(hours=settings.session_ttl_hours),
             "ua": (request.headers.get("user-agent") or "")[:200],
             "v": twofa_verified,
+            "ip": client_ip(request),
         },
     )
     return token
@@ -128,8 +129,20 @@ async def current_customer(request: Request, conn: AsyncConnection = Depends(get
     return Customer(row[0], row[1], row[2], row[3], row[4], row[6], row[7])
 
 
-async def require_admin(customer: Customer = Depends(current_customer)) -> Customer:
+async def require_admin(
+    request: Request, customer: Customer = Depends(current_customer)
+) -> Customer:
     if customer.role != "admin":
+        from app.services.audit import audit_detached
+
+        await audit_detached(
+            actor_kind="customer",
+            actor_id=str(customer.customer_id),
+            action="sec.admin_denied",
+            detail={"path": request.url.path},
+            request=request,
+            throttle=f"admin_denied:{customer.customer_id}",
+        )
         raise HTTPException(403, "admin only")
     return customer
 
