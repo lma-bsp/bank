@@ -13,6 +13,7 @@ from sqlalchemy import text
 from app.main import app
 from app.security import sign_body
 from tests.fakes import DMS, dm_code
+from tests.test_business import alias
 from tests.test_core_flow import link_discord
 from tests.test_dc_treasury import fake, poll, uuid32  # noqa: F401  (fake fixture via import)
 
@@ -20,7 +21,10 @@ from tests.test_dc_treasury import fake, poll, uuid32  # noqa: F401  (fake fixtu
 async def org_with_accountant(new_client, fund, threshold="100"):
     owner, acct = await new_client("owner"), await new_client("acct")
     org = (
-        await owner.post("/api/orgs", json={"name": "Co", "handle": "co" + secrets.token_hex(3)})
+        await owner.post(
+            "/api/orgs",
+            json={"name": "Co", "handle": "co" + secrets.token_hex(3), "business_name": alias()},
+        )
     ).json()
     oid = org["org_id"]
     r = await owner.http.patch(f"/api/orgs/{oid}", json={"approval_threshold": threshold})

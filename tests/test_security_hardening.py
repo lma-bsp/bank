@@ -9,6 +9,7 @@ from sqlalchemy import text
 from app import db
 from app.services import jobs, rails
 from tests.fakes import DMS
+from tests.test_business import alias
 from tests.test_core_flow import confirm_step_up, link_discord
 
 
@@ -45,7 +46,14 @@ async def test_checkout_payment_from_account_needs_a_code(new_client, fund):
     await link_discord(a)
     await fund(a, 1000)
     org = (
-        await m.post("/api/orgs", json={"name": "Shop", "handle": "shop" + secrets.token_hex(3)})
+        await m.post(
+            "/api/orgs",
+            json={
+                "name": "Shop",
+                "handle": "shop" + secrets.token_hex(3),
+                "business_name": alias(),
+            },
+        )
     ).json()
     key = (
         await m.post("/api/keys", json={"org_id": org["org_id"], "scopes": ["merchant:checkout"]})

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 OWNER_LABEL = (
     "CASE a.owner_kind "
     "  WHEN 'customer' THEN '@' || c.handle "
-    "  WHEN 'org' THEN o.name "
+    "  WHEN 'org' THEN o.name || COALESCE(' (' || o.business_name || ')', '') "
     "  WHEN 'partner' THEN COALESCE(NULLIF(rc.label, ''), a.owner_id) "
     "  WHEN 'loan' THEN 'loan · @' || lc.handle "
     "  ELSE COALESCE(a.nickname, a.kind) END"
@@ -133,6 +133,7 @@ def _account_full(r) -> dict:
 ACCOUNT_FILTER = (
     "WHERE (CAST(:q AS text) IS NULL OR a.number = :q OR CAST(a.account_id AS text) = :q "
     "  OR c.handle ILIKE :qp OR lc.handle ILIKE :qp OR o.name ILIKE :qp OR o.handle ILIKE :qp "
+    "  OR o.business_name ILIKE :qp "
     "  OR a.nickname ILIKE :qp OR rc.label ILIKE :qp OR a.owner_id = :q) "
     "AND (CAST(:ok AS text) IS NULL OR a.owner_kind = :ok) "
     "AND (CAST(:k AS text) IS NULL OR a.kind = :k) "

@@ -1,12 +1,14 @@
 """Business banking: orgs, members, maker-checker approvals, invoices, payroll."""
 
 import json
+import re
 import secrets
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.services import accounts as accts
@@ -29,16 +31,116 @@ async def org_of_account(
     return (row[0], row[1]) if row else None
 
 
-async def create_org(conn, customer_id: UUID, name: str, handle: str) -> UUID:
+# --- company alias -------------------------------------------------------------------------
+# Every business names its in-game company (the Exchange's business_account_name). DC deposits
+# "Business payment: ALIAS -> <our firm>" are credited to it, and its DC withdrawals pay that
+# firm. Same rules as the Exchange: 2-64 of these characters, no "->" (it would break the memo
+# parsing), unique ignoring case.
+BUSINESS_NAME_RE = re.compile(r"^[A-Za-z0-9 ._&'-]+$")
+ALIAS_TAKEN = "That business name is already taken."
+
+
+def clean_business_name(v: str | None) -> str:
+    v = " ".join((v or "").split())
+    if not 2 <= len(v) <= 64:
+        raise ValueError("Business name must be 2-64 characters.")
+    if not BUSINESS_NAME_RE.match(v) or "->" in v:
+        raise ValueError("Use letters, numbers, spaces and . _ & ' - only.")
+    return v
+
+
+async def check_alias(conn, name: str, org_id: UUID | None, creator: UUID | None = None) -> None:
+    """Refuse a name that would route someone else's money: our own and watched firms, and a
+    player's Minecraft name (their own business payments would land here) unless that player is
+    a member of this business."""
+    from app.config import settings
+    from app.services import dc_treasury
+
+    reserved = {settings.dc_firm_name.lower()} | {f[0].lower() for f in dc_treasury.watch_firms()}
+    if name.lower() in reserved - {""}:
+        raise HTTPException(409, ALIAS_TAKEN)
+    player = (
+        await conn.execute(
+            text(
+                "SELECT 1 FROM minecraft_links l WHERE LOWER(l.mc_username)=LOWER(:n) "
+                "AND l.customer_id IS DISTINCT FROM CAST(:c AS uuid) "
+                "AND NOT EXISTS (SELECT 1 FROM org_members m WHERE m.customer_id = l.customer_id "
+                "  AND m.org_id = CAST(:o AS uuid))"
+            ),
+            {
+                "n": name,
+                "o": str(org_id) if org_id else None,
+                "c": str(creator) if creator else None,
+            },
+        )
+    ).first()
+    if player:
+        raise HTTPException(409, "That name belongs to a player. Use your company's in-game name.")
+
+
+async def set_business_name(conn, org_id: UUID, name: str, *, actor: UUID) -> None:
+    await check_alias(conn, name, org_id)
+    try:
+        async with conn.begin_nested():
+            r = await conn.execute(
+                text("UPDATE orgs SET business_name=:n WHERE org_id=:o"),
+                {"n": name, "o": org_id},
+            )
+    except IntegrityError as e:
+        raise HTTPException(409, ALIAS_TAKEN) from e
+    if r.rowcount != 1:
+        raise HTTPException(404, "business not found")
+    await audit(
+        conn,
+        actor_kind="customer",
+        actor_id=str(actor),
+        action="org.business_name",
+        target=str(org_id),
+        detail={"business_name": name},
+    )
+
+
+async def alias_of(conn, org_id: UUID) -> str | None:
+    return (
+        await conn.execute(text("SELECT business_name FROM orgs WHERE org_id=:o"), {"o": org_id})
+    ).scalar()
+
+
+async def require_alias(conn, org_id: UUID) -> str:
+    """Money leaves a business only once it has named its company."""
+    name = await alias_of(conn, org_id)
+    if not name:
+        raise HTTPException(409, "business_name_required")
+    return name
+
+
+async def payout_firm(conn, account_id: UUID) -> str | None:
+    """The DC payout destination of a business account ("firm:<alias>"), None for anyone else's.
+    Business money goes back to the company's in-game firm, never to a member."""
+    from app.services.rails import FIRM_PREFIX
+
+    org = await org_of_account(conn, account_id)
+    return FIRM_PREFIX + await require_alias(conn, org[0]) if org else None
+
+
+async def create_org(conn, customer_id: UUID, name: str, handle: str, business_name: str) -> UUID:
     taken = (await conn.execute(text("SELECT 1 FROM orgs WHERE handle=:h"), {"h": handle})).first()
     if taken:
         raise HTTPException(409, "handle taken")
-    org_id = (
-        await conn.execute(
-            text("INSERT INTO orgs (name, handle, created_by) VALUES (:n,:h,:c) RETURNING org_id"),
-            {"n": name, "h": handle, "c": customer_id},
-        )
-    ).scalar_one()
+    await check_alias(conn, business_name, None, creator=customer_id)
+    try:
+        async with conn.begin_nested():
+            org_id = (
+                await conn.execute(
+                    text(
+                        "INSERT INTO orgs (name, handle, created_by, business_name) "
+                        "VALUES (:n,:h,:c,:b) RETURNING org_id"
+                    ),
+                    {"n": name, "h": handle, "c": customer_id, "b": business_name},
+                )
+            ).scalar_one()
+    except IntegrityError as e:
+        raise HTTPException(409, ALIAS_TAKEN) from e
     await conn.execute(
         text("INSERT INTO org_members (org_id, customer_id, role) VALUES (:o,:c,'owner')"),
         {"o": org_id, "c": customer_id},
@@ -115,6 +217,8 @@ async def maybe_queue_for_approval(
     and its id returned; otherwise None and the caller proceeds. payload["idem"] dedupes."""
     assert kind in APPROVAL_KINDS and payload.get("idem")
     org = await org_of_account(conn, from_account)
+    if org:
+        await require_alias(conn, org[0])
     if not org or org[1] is None or Decimal(amount) < org[1]:
         return None
     existing = (
@@ -164,6 +268,7 @@ async def decide(conn, customer, action_id: UUID, approve: bool) -> dict:
         raise HTTPException(403, "a different member must approve")
     result: dict = {}
     if approve:
+        await require_alias(conn, row[0])
         p = row[2]
         # The requester must still be allowed to spend from the account: approval confirms
         # their request, it does not lend them the approver's rights.
@@ -276,6 +381,7 @@ async def submit_payroll(conn, customer, batch_id: UUID) -> dict:
     await require_org_perm(conn, b[0], customer.customer_id, "pay")
     if b[3] != "draft":
         raise HTTPException(409, f"batch is {b[3]}")
+    await require_alias(conn, b[0])
     org = await org_of_account(conn, b[1])
     if org and org[1] is not None and b[2] >= org[1]:
         aid = (
@@ -306,6 +412,7 @@ async def create_invoice(
     conn, customer, org_id: UUID, *, amount, description, bill_to, due
 ) -> dict:
     await require_org_perm(conn, org_id, customer.customer_id, "pay")
+    await require_alias(conn, org_id)
     await conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:o))"), {"o": f"inv:{org_id}"})
     n = (
         await conn.execute(text("SELECT count(*) FROM invoices WHERE org_id=:o"), {"o": org_id})

@@ -40,14 +40,24 @@ MAX_PAGES = 50  # one poll never walks more than this; the next poll resumes fro
 OVERLAP = timedelta(hours=1)  # re-scan a little behind the watermark; deposits dedupe on txnId
 CHALLENGE_TTL = timedelta(minutes=30)
 ACCOUNT_NUMBER = re.compile(r"\b(4\d{9})\b")
+# An in-game business paying our firm: "Business payment: PAYER -> FIRM". PAYER is the paying
+# company's name, which a business registers here as its alias (orgs.business_name).
+BUSINESS_PAYMENT = re.compile(r"^\s*Business payment:\s*(.+?)\s*->\s*(.+?)\s*$", re.I)
 
 # Documented per-minute budgets, kept under the personal-key numbers.
-RATE = {"getTransactions": 50, "getBalance": 100, "getAccountByPlayer": 50, "transferToPlayer": 25}
+RATE = {
+    "getTransactions": 50,
+    "getBalance": 100,
+    "getAccountByPlayer": 50,
+    "transferToPlayer": 25,
+    "transferToFirm": 25,
+}
 PATHS = {
     "getTransactions": ("GET", "/api/v1/accounts/{accountId}/transactions"),
     "getBalance": ("GET", "/api/v1/accounts/{accountId}/balance"),
     "getAccountByPlayer": ("GET", "/api/v1/accounts/by-player"),
     "transferToPlayer": ("POST", "/api/v1/transfers/to-player"),
+    "transferToFirm": ("POST", "/api/v1/transfers/to-firm"),
 }
 
 
@@ -328,10 +338,10 @@ class DcTreasuryRail:
 
         1. A payment that exactly matches a pending link challenge links its sender.
         2. An account number in the memo (people and businesses can be paid in-game).
-        3. The sender's verified Minecraft account, to their checking account.
-
-        Not the Exchange's FIRM rule: in "Business payment: PAYER -> FIRM" the FIRM is the firm
-        being paid, which for this feed is always the bank's own firm."""
+        3. "Business payment: ALIAS -> FIRM" from a company a business registered as its alias,
+           to that business's Operating account. The Exchange matches the FIRM side instead;
+           in this feed the FIRM is always the bank's own firm, so the payer names the business.
+        4. The sender's verified Minecraft account, to their checking account."""
         if tx.payer:
             await complete_link(
                 conn, amount=tx.amount, payer=tx.payer, txn_id=tx.external_id, memo=tx.memo or ""
@@ -344,6 +354,20 @@ class DcTreasuryRail:
                         "AND owner_kind IN ('customer','org')"
                     ),
                     {"n": m.group(1)},
+                )
+            ).first()
+            if row:
+                return str(row[0])
+        if m := BUSINESS_PAYMENT.match(tx.memo or ""):
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT a.account_id FROM orgs o JOIN accounts a ON a.owner_kind='org' "
+                        "AND a.owner_id = CAST(o.org_id AS text) "
+                        "WHERE LOWER(o.business_name) = LOWER(:p) AND a.kind='checking' "
+                        "AND a.status='active' ORDER BY a.created_ts LIMIT 1"
+                    ),
+                    {"p": " ".join(m.group(1).split())},
                 )
             ).first()
             if row:
@@ -365,9 +389,24 @@ class DcTreasuryRail:
         return None
 
     async def withdraw(self, destination: str, amount: Decimal, idempotency_key: str, note: str):
-        """destination is the customer's verified Minecraft UUID."""
+        """destination is the customer's verified Minecraft UUID, or "firm:<alias>" for a
+        business account, which pays that in-game firm."""
         token, from_account = _payout_creds()
         try:
+            if destination.startswith(rails.FIRM_PREFIX):
+                res = await call(
+                    "transferToFirm",
+                    body={
+                        "fromAccountId": from_account,
+                        "toFirm": destination[len(rails.FIRM_PREFIX) :],
+                        "amount": str(amount),
+                        "memo": note,
+                    },
+                    token=token,
+                    idempotency_key=idempotency_key,
+                    transport=self._transport,
+                )
+                return WithdrawResult(ok=True, rail_ref=str((res or {}).get("txnId") or ""))
             player = await call(
                 "getAccountByPlayer",
                 params={"uuid": dash_uuid(destination)},

@@ -16,8 +16,9 @@ from app.config import settings
 from app.security import verify_signature
 from app.services import accounts as accts
 from app.services import dc_treasury as dc
-from app.services import notes, rails, settings_admin
+from app.services import exchange_link, lending, notes, rails, settings_admin
 from app.services.audit import audit, audit_detached
+from app.services.partners import EXCHANGE_CLIENT_ID
 
 router = APIRouter(tags=["rails"])
 
@@ -48,14 +49,21 @@ async def withdraw(
     settings_admin.check_method(method, body.amount)
     fee = settings_admin.fee(body.amount, method["fee_flat"], method["fee_pct"])
     await rails.require_funds(conn, body.account_id, body.amount + fee)
+    from app.services import business
+
     destination = body.destination
+    firm = None
     if getattr(rail, "uses_linked_minecraft", False):
-        # Payouts go only to the customer's own verified Minecraft account, never to a
-        # destination the client names.
-        link = await dc.linked_uuid(conn, customer.customer_id)
-        if link is None:
-            raise HTTPException(409, "link your Minecraft account first (Security tab)")
-        destination = link[0]
+        # Payouts go only to the customer's own verified Minecraft account, or for a business
+        # account to the company's in-game firm, never to a destination the client names.
+        firm = await business.payout_firm(conn, body.account_id)
+        if firm:
+            destination = firm
+        else:
+            link = await dc.linked_uuid(conn, customer.customer_id)
+            if link is None:
+                raise HTTPException(409, "link your Minecraft account first (Security tab)")
+            destination = link[0]
     payload = {
         "account_id": str(body.account_id),
         "rail": body.rail,
@@ -64,8 +72,6 @@ async def withdraw(
         "withdrawal_id": str(uuid4()),
     }
     # Org money above the org's threshold waits for a second member, as a transfer would.
-    from app.services import business
-
     payload["idem"] = payload["withdrawal_id"]
     held = await business.maybe_queue_for_approval(
         conn,
@@ -79,7 +85,9 @@ async def withdraw(
         return JSONResponse({"status": "pending_approval", "action_id": str(held)}, status_code=202)
     if accts.needs_step_up(body.amount):
         to = (
-            "your linked Minecraft account"
+            f"the in-game firm {firm[len(rails.FIRM_PREFIX) :]}"
+            if firm
+            else "your linked Minecraft account"
             if getattr(rail, "uses_linked_minecraft", False)
             else destination
         )
@@ -212,8 +220,15 @@ async def rail_transactions(
                 "  CASE WHEN c.customer_id IS NULL THEN a2.number ELSE 'private' END, a2.kind), ',') FROM postings p2 "
                 " JOIN accounts a2 ON a2.account_id = p2.account_id "
                 " LEFT JOIN customers c ON a2.owner_kind='customer' AND a2.owner_id = CAST(c.customer_id AS text) "
-                " WHERE p2.journal_id = j.journal_id AND p2.account_id <> p.account_id) "
+                " WHERE p2.journal_id = j.journal_id AND p2.account_id <> p.account_id), "
+                # link_ref: money in from the account of an active Exchange link (never read
+                # from the memo). Only plain transfers: a reversal or payout never carries one.
+                "lk.link_ref "
                 "FROM postings p JOIN journals j USING (journal_id) "
+                "LEFT JOIN LATERAL (SELECT l.link_ref FROM postings p3 JOIN exchange_links l "
+                "  ON l.account_id = p3.account_id AND l.status = 'active' "
+                "  WHERE p3.journal_id = j.journal_id AND p3.account_id <> p.account_id "
+                "  AND p3.amount < 0 AND p.amount > 0 AND j.kind = 'transfer' LIMIT 1) lk ON TRUE "
                 "WHERE p.account_id=:a AND p.posting_id > :after ORDER BY p.posting_id LIMIT :l"
             ),
             {"a": p["account_id"], "after": after, "l": min(limit, 500)},
@@ -228,6 +243,7 @@ async def rail_transactions(
             "ts": r[4].isoformat(),
             "journal_id": str(r[5]),
             "counterparty": r[6],
+            "link_ref": r[7],
         }
         for r in rows
     ]
@@ -277,6 +293,15 @@ async def rail_payout(
         check_access=False,
     )
     resp = {"status": "posted", "journal_id": str(r.journal_id)}
+    if p["client_id"] == EXCHANGE_CLIENT_ID:
+        # A pull this customer asked for from BANK. (exchange_link.execute_pull) has arrived.
+        await exchange_link.settle_pull(
+            conn,
+            dest=dest,
+            amount=accts.money(body.amount),
+            idem_key=body.idempotency_key,
+            note=body.note,
+        )
     await conn.execute(
         text(
             "INSERT INTO partner_payouts (client_id, idem_key, response, request_hash) "
@@ -297,6 +322,109 @@ async def rail_payout(
             "idempotency_key": body.idempotency_key,
         },
         request=request,
+    )
+    return resp
+
+
+# --- Exchange links and secured-loan remittances (Exchange only) ---------------------------
+
+
+def _exchange_only(p: dict) -> None:
+    if p["client_id"] != EXCHANGE_CLIENT_ID:
+        raise HTTPException(403, "for the Exchange only")
+
+
+class ResolveIn(BaseModel):
+    discord_id: str = Field(pattern=r"^\d{5,25}$")
+
+
+@router.post("/rail/v1/exchange-links/resolve")
+async def rail_link_resolve(
+    body: ResolveIn, p: dict = Depends(partner), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    """The customer's personal checking and savings numbers, for the Exchange's link form."""
+    _exchange_only(p)
+    return await exchange_link.resolve_partner(conn, body.discord_id)
+
+
+class PartnerLinkIn(BaseModel):
+    link_id: UUID
+    link_ref: str = Field(pattern=r"^[A-Za-z0-9_-]{6,40}$")
+    discord_id: str = Field(pattern=r"^\d{5,25}$")
+    exchange_account_id: str | None = Field(default=None, max_length=64)
+    account_number: str = Field(pattern=r"^\d{6,20}$")
+
+
+@router.post("/rail/v1/exchange-links")
+async def rail_link_create(
+    body: PartnerLinkIn, p: dict = Depends(partner), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    """A link the customer started and confirmed (2FA bank_link) on the Exchange. Checked here:
+    the account is a personal one whose owner signed in with this Discord id."""
+    _exchange_only(p)
+    return await exchange_link.accept_partner_link(conn, body.model_dump(mode="json"))
+
+
+@router.post("/rail/v1/exchange-links/{link_id}/revoke")
+async def rail_link_revoke(
+    link_id: UUID, p: dict = Depends(partner), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    """409 while a collateral consent on the link is bound to an open loan."""
+    _exchange_only(p)
+    return await exchange_link.partner_revoke(conn, link_id)
+
+
+class LoanRepaymentIn(BaseModel):
+    loan_id: UUID
+    consent_id: UUID
+    amount: Decimal = Field(gt=0, max_digits=16, decimal_places=4)
+    payment_seq: int = Field(ge=0)
+    liquidation_event_id: str | None = Field(default=None, max_length=80)
+    idempotency_key: str = Field(min_length=8, max_length=80)
+
+
+@router.post("/rail/v1/loan-repayments")
+async def rail_loan_repayment(
+    body: LoanRepaymentIn,
+    request: Request,
+    p: dict = Depends(partner),
+    conn: AsyncConnection = Depends(get_conn),
+):
+    """Liquidation proceeds for a TSE-secured loan, from the Exchange's settlement account.
+    /rail/v1/payouts cannot do this (loan accounts are not destinations). Idempotent on
+    idempotency_key like payouts; the same key with a different body is a 422."""
+    from app.security import sha256_hex
+
+    _exchange_only(p)
+    request_hash = sha256_hex(
+        f"loan|{body.loan_id}|{body.consent_id}|{accts.money(body.amount)}|{body.payment_seq}|"
+        f"{body.liquidation_event_id or ''}"
+    )
+    prior = (
+        await conn.execute(
+            text(
+                "SELECT response, request_hash FROM partner_payouts "
+                "WHERE client_id=:c AND idem_key=:k"
+            ),
+            {"c": p["client_id"], "k": body.idempotency_key},
+        )
+    ).first()
+    if prior:
+        if prior[1] is not None and prior[1] != request_hash:
+            raise HTTPException(422, "idempotency key was already used for a different payment")
+        return {**prior[0], "replayed": True}
+    resp = await lending.apply_external_repayment(
+        conn,
+        client_id=p["client_id"],
+        settlement_account=p["account_id"],
+        body=body.model_dump(mode="json"),
+    )
+    await conn.execute(
+        text(
+            "INSERT INTO partner_payouts (client_id, idem_key, response, request_hash) "
+            "VALUES (:c,:k,CAST(:r AS jsonb),:h) ON CONFLICT DO NOTHING"
+        ),
+        {"c": p["client_id"], "k": body.idempotency_key, "r": json.dumps(resp), "h": request_hash},
     )
     return resp
 

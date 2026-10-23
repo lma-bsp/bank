@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     admin_discord_ids: str = ""  # comma separated; these accounts get role=admin on login
     auth_rate_per_minute: int = 20  # per client IP on the login endpoints
 
+    # Support tickets (app/services/support.py, app/support_bot.py). The panel lives in a guild
+    # channel found by id, else by name (created if missing). Staff are bank admins plus anyone
+    # holding one of these Discord roles (comma separated); they are added to every ticket thread.
+    support_channel_id: str = ""
+    support_channel_name: str = "bank_support"
+    support_staff_role_ids: str = ""
+
     # Step-up: transfers/withdrawals at or above this need a code DM'd on Discord.
     step_up_threshold: str = "500"
     # One admin step-up code unlocks customer drill-downs for this long (per session).
@@ -63,6 +70,17 @@ class Settings(BaseSettings):
     note_key: str = ""  # base64, 32 bytes: python app/notecodec.py new-key
     note_key_id: int = 1
     dc_memo_max: int = 120  # longest memo DC accepts; longer notes are split over 0.01 payouts
+    # The Exchange's partner API for BANK. (app/services/exchange_client.py): links, pulls,
+    # collateral consents and loan obligations. Off while url or secret is empty. The secret is
+    # BANK.'s own (BANK. -> Exchange); the Exchange signs its calls to /rail/v1 with the
+    # rail_clients secret instead.
+    exchange_api_url: str = ""  # e.g. https://exchange.installe.us
+    exchange_client_id: str = "bank"
+    exchange_secret: str = ""
+    exchange_public_url: str = ""  # where customers affirm consents; default exchange_api_url
+    # The Exchange's maintenance margin (its lending_config external_obligations); a secured
+    # product's max_ltv must stay below 1 minus this.
+    exchange_maintenance_margin: str = "0.25"
     allow_private_webhooks: bool = False  # tests only
     trusted_proxies: str = "127.0.0.0/8,172.16.0.0/12"
 

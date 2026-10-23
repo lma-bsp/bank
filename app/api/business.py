@@ -1,4 +1,3 @@
-import re
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
@@ -6,7 +5,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.auth import Customer, current_customer, get_conn, require_page
@@ -23,6 +21,12 @@ Amount = Field(gt=0, max_digits=16, decimal_places=4)
 class OrgIn(BaseModel):
     name: str = Field(min_length=2, max_length=60)
     handle: str = Field(pattern="^[a-z0-9][a-z0-9_]{1,31}$")
+    business_name: str = Field(max_length=200)  # the company's in-game alias, required
+
+    @field_validator("business_name")
+    @classmethod
+    def clean(cls, v: str) -> str:
+        return biz.clean_business_name(v)
 
 
 @router.post("/orgs", dependencies=_page)
@@ -31,7 +35,10 @@ async def create_org(
     customer: Customer = Depends(current_customer),
     conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
-    return {"org_id": str(await biz.create_org(conn, customer.customer_id, body.name, body.handle))}
+    org_id = await biz.create_org(
+        conn, customer.customer_id, body.name, body.handle, body.business_name
+    )
+    return {"org_id": str(org_id)}
 
 
 @router.get("/orgs", dependencies=_page)
@@ -91,27 +98,13 @@ async def org_settings(
     return {"ok": True}
 
 
-# Same rules as the Exchange's business name: 2-64 of these characters, no "->" (it would break
-# "Business payment: PAYER -> FIRM" memo parsing), unique ignoring case.
-BUSINESS_NAME_RE = re.compile(r"^[A-Za-z0-9 ._&'-]+$")
-
-
 class BusinessNameIn(BaseModel):
-    business_name: str | None = Field(default=None, max_length=200)
+    business_name: str = Field(max_length=200)
 
     @field_validator("business_name")
     @classmethod
-    def clean(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        v = " ".join(v.split())
-        if not v:
-            return None
-        if not 2 <= len(v) <= 64:
-            raise ValueError("Business name must be 2-64 characters.")
-        if not BUSINESS_NAME_RE.match(v) or "->" in v:
-            raise ValueError("Use letters, numbers, spaces and . _ & ' - only.")
-        return v
+    def clean(cls, v: str) -> str:
+        return biz.clean_business_name(v)
 
 
 @router.put("/orgs/{org_id}/business-name", dependencies=_page)
@@ -121,30 +114,11 @@ async def set_business_name(
     customer: Customer = Depends(current_customer),
     conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
-    """The business's in-game company name. Owners and admins of the business, or bank admins,
-    may set it."""
+    """The company's in-game alias (required, cannot be cleared). Owners and admins of the
+    business, or bank admins, may set it."""
     if customer.role != "admin":
         await biz.require_org_perm(conn, org_id, customer.customer_id, "manage")
-    if body.business_name and body.business_name.lower() == settings.dc_firm_name.lower():
-        raise HTTPException(409, "That business name is already taken.")  # the bank's own firm
-    try:
-        async with conn.begin_nested():
-            r = await conn.execute(
-                text("UPDATE orgs SET business_name=:n WHERE org_id=:o"),
-                {"n": body.business_name, "o": org_id},
-            )
-    except IntegrityError as e:
-        raise HTTPException(409, "That business name is already taken.") from e
-    if r.rowcount != 1:
-        raise HTTPException(404, "business not found")
-    await audit(
-        conn,
-        actor_kind="customer",
-        actor_id=str(customer.customer_id),
-        action="org.business_name",
-        target=str(org_id),
-        detail={"business_name": body.business_name},
-    )
+    await biz.set_business_name(conn, org_id, body.business_name, actor=customer.customer_id)
     return {"business_name": body.business_name}
 
 
@@ -235,6 +209,7 @@ async def sub_account(
     conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
     await biz.require_org_perm(conn, org_id, customer.customer_id, "manage")
+    await biz.require_alias(conn, org_id)
     aid = await accts.open_account(
         conn, owner_kind="org", owner_id=str(org_id), kind="checking", nickname=body.nickname
     )

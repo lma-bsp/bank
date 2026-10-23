@@ -99,6 +99,8 @@ async def config(conn: AsyncConnection = Depends(get_conn)) -> dict:
         "disabled_pages": sorted(await settings_admin.disabled_pages(conn)),
         # Balance notes (app/notecodec.py): shown in the onboarding advisement and on Security.
         "notes": {"on": bool(settings.note_key), **await settings_admin.note_schedule(conn)},
+        "own_transfers": (await settings_admin.own_transfers(conn))["enabled"],
+        "exchange": await settings_admin.exchange_settings(conn),
     }
 
 

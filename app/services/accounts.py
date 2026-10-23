@@ -119,7 +119,7 @@ async def list_accounts(conn: AsyncConnection, customer_id: UUID) -> list[dict]:
             text(
                 "SELECT a.account_id, a.kind, a.number, a.nickname, a.owner_kind, a.owner_id, "
                 "COALESCE(b.balance,0), COALESCE(b.held,0), a.interest_rate_apy, o.name, "
-                "COALESCE(m.role, 'owner'), a.status "
+                "COALESCE(m.role, 'owner'), a.status, o.business_name "
                 "FROM accounts a LEFT JOIN account_balances b USING (account_id) "
                 "LEFT JOIN orgs o ON a.owner_kind='org' AND o.org_id = CAST(a.owner_id AS uuid) "
                 "LEFT JOIN org_members m ON a.owner_kind='org' AND m.org_id = o.org_id "
@@ -147,6 +147,7 @@ async def list_accounts(conn: AsyncConnection, customer_id: UUID) -> list[dict]:
             "org_name": r[9],
             "role": r[10],
             "status": r[11],
+            "business_name": r[12],
         }
         for r in rows
     ]

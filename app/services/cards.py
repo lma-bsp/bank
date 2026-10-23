@@ -319,6 +319,7 @@ async def void(conn, *, org_id: UUID, auth_id: UUID) -> dict:
 
 
 async def refund(conn, *, org_id: UUID, auth_id: UUID, amount: Decimal | None, idem: str) -> dict:
+    await biz.require_alias(conn, org_id)
     st, _a, captured, refunded, funding, desc, _ck = await _lock_auth(conn, org_id, auth_id)
     if st not in ("captured", "refunded"):
         raise HTTPException(409, f"authorization is {st}")

@@ -60,7 +60,7 @@ class FakeDc:
             return httpx.Response(
                 200, json={"playerUuid": req.url.params["uuid"], "accountId": "9"}
             )
-        if path.endswith("/to-player"):
+        if path.endswith("/to-player") or path.endswith("/to-firm"):
             if self.payout_error:
                 raise self.payout_error
             body = json.loads(req.content)
@@ -184,45 +184,6 @@ async def test_memo_can_pay_a_business_account(new_client, fake):
         )
         == "75.0000"
     )
-
-
-async def test_business_name_is_stored_but_never_routes_deposits(
-    new_client, fake, admin, monkeypatch
-):
-    import secrets
-
-    from tests.test_business import make_org
-
-    owner, other = await new_client("bn"), await new_client("bo")
-    org_id, op, _ = await make_org(owner)
-    name = f"Acme Mining {secrets.token_hex(3)}"
-    url = f"/api/orgs/{org_id}/business-name"
-    assert (await other.http.put(url, json={"business_name": name})).status_code == 404
-    bad = await owner.http.put(url, json={"business_name": "a -> b"})
-    assert bad.status_code == 422
-    r = await owner.http.put(url, json={"business_name": f"  {name}  "})
-    assert r.status_code == 200 and r.json()["business_name"] == name
-    org2, _, _ = await make_org(other, "Other")
-    taken = await other.http.put(
-        f"/api/orgs/{org2}/business-name", json={"business_name": name.upper()}
-    )
-    assert taken.status_code == 409
-    orgs = (await owner.get("/api/orgs")).json()
-    assert next(o for o in orgs if o["org_id"] == org_id)["business_name"] == name
-    # The right of the arrow is the firm being paid (always the bank's own firm on this feed),
-    # so naming a business there must not credit it, and the bank's firm name is reserved.
-    await poll()
-    fake.add("40", memo=f"Business payment: Somebody -> {name.lower()}", uuid=uuid32())
-    await poll()
-    bal = next(
-        x["balance"] for x in (await owner.get("/api/accounts")).json() if x["account_id"] == op
-    )
-    assert Decimal(bal) == 0
-    monkeypatch.setattr(settings, "dc_firm_name", "TSEGovtBank")
-    own = await owner.http.put(url, json={"business_name": "tsegovtbank"})
-    assert own.status_code == 409
-    cleared = await admin.http.put(url, json={"business_name": None})  # bank admins may set it
-    assert cleared.status_code == 200 and cleared.json()["business_name"] is None
 
 
 async def test_multi_page_walk_and_overlap_dedupe(new_client, fake, monkeypatch):

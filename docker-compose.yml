@@ -47,6 +47,12 @@ services:
     <<: *app
     command: ["python", "-m", "app.worker"]
 
+  # #bank_support ticket panel and thread sync. Shares the Exchange's bot token; listens only
+  # (see app/support_bot.py). One copy runs (advisory lock), extra ones wait.
+  support-bot:
+    <<: *app
+    command: ["python", "-m", "app.support_bot"]
+
 volumes:
   bank_pgdata:
 

@@ -1,5 +1,5 @@
 """Admin-tunable settings: pages that can be switched off, account products, withdrawal methods,
-the weekly balance note schedule."""
+the weekly balance note schedule, moving money between your own accounts."""
 
 import json
 from decimal import Decimal
@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 # Accounts, Security and Admin cannot be switched off.
-PAGES = ("cards", "loans", "business", "withdraw")
+PAGES = ("cards", "loans", "business", "withdraw", "support", "exchange")
 PRODUCT_KINDS = ("checking", "savings")
 # Product fields copied onto every account of the type (the rest are read when charged).
 ACCOUNT_TERMS = ("interest_rate_apy", "daily_out_limit", "overdraft_limit", "overdraft_apr")
@@ -44,6 +44,57 @@ async def save_note_schedule(conn: AsyncConnection, sched: dict) -> dict:
     await conn.execute(
         text(
             "INSERT INTO bank_settings (key, value) VALUES ('note_schedule', CAST(:v AS jsonb)) "
+            "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_ts=now()"
+        ),
+        {"v": json.dumps(out)},
+    )
+    return out
+
+
+# --- transfers between a customer's own accounts (POST /api/transfers/own) -----------------
+
+# Off until an admin turns it on.
+OWN_TRANSFERS_DEFAULT = {"enabled": False}
+
+
+async def own_transfers(conn: AsyncConnection) -> dict:
+    v = (
+        await conn.execute(text("SELECT value FROM bank_settings WHERE key='own_transfers'"))
+    ).scalar()
+    return {**OWN_TRANSFERS_DEFAULT, **(v or {})}
+
+
+async def save_own_transfers(conn: AsyncConnection, cfg: dict) -> dict:
+    out = {k: cfg[k] for k in OWN_TRANSFERS_DEFAULT}
+    await conn.execute(
+        text(
+            "INSERT INTO bank_settings (key, value) VALUES ('own_transfers', CAST(:v AS jsonb)) "
+            "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_ts=now()"
+        ),
+        {"v": json.dumps(out)},
+    )
+    return out
+
+
+# --- the Exchange link (app/services/exchange_link.py) --------------------------------------
+
+# All off until an admin turns them on (rollout order: enabled, deposits, pulls, secured_loans).
+EXCHANGE_DEFAULT = {"enabled": False, "deposits": False, "pulls": False, "secured_loans": False}
+
+
+async def exchange_settings(conn: AsyncConnection) -> dict:
+    v = (await conn.execute(text("SELECT value FROM bank_settings WHERE key='exchange'"))).scalar()
+    return {
+        **EXCHANGE_DEFAULT,
+        **{k: bool(x) for k, x in (v or {}).items() if k in EXCHANGE_DEFAULT},
+    }
+
+
+async def save_exchange_settings(conn: AsyncConnection, cfg: dict) -> dict:
+    out = {k: bool(cfg[k]) for k in EXCHANGE_DEFAULT}
+    await conn.execute(
+        text(
+            "INSERT INTO bank_settings (key, value) VALUES ('exchange', CAST(:v AS jsonb)) "
             "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_ts=now()"
         ),
         {"v": json.dumps(out)},

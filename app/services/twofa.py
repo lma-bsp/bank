@@ -39,6 +39,9 @@ STEP_UP = (
     "account_close",
     "schedule",
     "checkout",
+    "exchange_link",  # link or unlink the Exchange (app/services/exchange_link.py)
+    "exchange_pull",  # ask the Exchange to pay out to BANK. (always confirmed, any amount)
+    "exchange_consent",  # assent to TSE holdings securing a loan
 )
 ADMIN_ACTION = "admin_action"  # confirmed through headers on the retried request, never /confirm
 

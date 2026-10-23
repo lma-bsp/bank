@@ -1,14 +1,18 @@
 import { h, $, fmt, when, api, say, run, setMsgEl, table, twofaError } from './lib.js';
 import { windows, belt, spark } from './console.js';
 import { adminView } from './admin.js';
+import { supportView } from './tickets.js';
 
 const root = $('#root');
 let me = null, cfg = {}, accts = [], sel = null, tab = 'accounts', msg;
+// The TSE collateral consent page (consentView): null, 'new', or the consent just given.
+let consentOpen = null;
 
 const TABS = [['accounts', 'Accounts'], ['cards', 'Cards'], ['loans', 'Loans'], ['business', 'Business'],
-  ['withdraw', 'Deposit / Withdraw'], ['security', 'Security']];
+  ['withdraw', 'Deposit / Withdraw'], ['exchange', 'Exchange'], ['support', 'Support'], ['security', 'Security']];
 // Pages an admin switched off (Admin tab) are hidden from customers; admins still see them.
-const pageOff = (k) => (cfg.disabled_pages || []).includes(k);
+// The Exchange tab also waits for its feature flag (Admin > Settings > Exchange).
+const pageOff = (k) => (cfg.disabled_pages || []).includes(k) || (k === 'exchange' && !cfg.exchange?.enabled);
 const visibleTabs = () => [...TABS.filter(([k]) => me.role === 'admin' || !pageOff(k)), ...(me.role === 'admin' ? [['admin', 'Admin']] : [])];
 
 async function boot() {
@@ -36,11 +40,12 @@ function shell(body) {
 async function render() {
   if (!me) return loginView();
   if (!me.advised) return advisementView();
+  if (consentOpen) return consentView();
   accts = await api('/api/accounts');
   if (!accts.find((a) => a.account_id === sel)) sel = accts[0]?.account_id;
   if (!visibleTabs().some(([k]) => k === tab)) tab = 'accounts';
   const view = { accounts: accountsView, cards: cardsView, loans: loansView, business: businessView,
-    withdraw: withdrawView, security: securityView, admin: () => adminView({ render, cfg, me, say }) }[tab] || accountsView;
+    withdraw: withdrawView, exchange: exchangeView, support: () => supportView({ render, me }), security: securityView, admin: () => adminView({ render, cfg, me, say }) }[tab] || accountsView;
   shell(h('div', {}));
   const body = await view();
   shell(body);
@@ -165,6 +170,21 @@ async function accountsView() {
       h('button', { onclick: () => closeBox.replaceChildren() }, 'Keep it')));
   };
 
+  // Moving money between your own personal accounts: off unless an admin turns it on.
+  const mine = accts.filter((x) => x.owner_kind === 'customer' && x.status === 'active');
+  const moveBox = () => {
+    const others = mine.filter((x) => x.account_id !== a.account_id);
+    const dest = h('select', {}, others.map((x) => h('option', { value: x.account_id }, `${acctLabel(x)} (${fmt(x.balance)})`)));
+    const mAmt = h('input', { type: 'number', min: '0', step: '0.01', placeholder: 'amount', style: 'width:120px' });
+    const mMemo = h('input', { placeholder: 'memo (optional)', maxlength: 80 });
+    return h('div', { class: 'box' }, h('h2', {}, `Move from ${acctLabel(a)}`, !cfg.own_transfers ? h('span', { class: 'aux' }, '(off for customers)') : null),
+      h('div', { class: 'row' }, 'to', dest, mAmt, mMemo, h('button', { class: 'pri', onclick: () => run(async () => {
+        await api('/api/transfers/own', { body: { from_account: a.account_id, to_account: dest.value, amount: mAmt.value, memo: mMemo.value || null }, headers: { 'Idempotency-Key': idem() } });
+        await render(); say('Moved.', true);
+      }) }, 'Move')));
+  };
+  const canMove = a && a.owner_kind === 'customer' && a.status === 'active' && mine.length > 1 && (cfg.own_transfers || me.role === 'admin');
+
   return h('div', {},
     h('div', { class: 'box' }, h('h2', {}, 'My accounts', h('span', { class: 'aux' }, 'total ' + fmt(accts.reduce((t, x) => t + Number(x.balance), 0)))),
       accts.map((x) => h('div', { class: 'acct' + (x.account_id === sel ? ' sel' : ''), onclick: () => { sel = x.account_id; render(); } },
@@ -196,6 +216,7 @@ async function accountsView() {
         { t: 'Status', f: (r) => r.status + (r.last_error ? ` (${r.last_error})` : '') },
         { t: '', f: (r) => r.status === 'active' ? h('button', { class: 'danger', onclick: () => run(async () => { await api(`/api/schedules/${r.schedule_id}`, { method: 'DELETE' }); render(); }) }, 'cancel') : '' },
       ], sch.filter((s) => s.status !== 'cancelled')) : null) : null,
+    canMove ? moveBox() : null,
     a ? h('div', { class: 'box' }, h('h2', {}, `History — ${acctLabel(a)}`), table([
       { t: 'When', f: (r) => when(r.ts) }, { t: 'Type', f: (r) => r.kind }, { t: 'Other side', f: (r) => r.other || '' }, { t: 'Memo', f: (r) => r.memo || '' },
       { t: 'Amount', n: 1, f: (r) => fmt(r.amount), cls: (r) => (Number(r.amount) < 0 ? 'neg' : 'pos') }], hist)) : null,
@@ -233,21 +254,59 @@ async function cardsView() {
 // ------------------------------------------------------------------------------ loans
 async function loansView() {
   const [products, loans, score] = await Promise.all([api('/api/loans/products'), api('/api/loans'), api('/api/loans/score')]);
-  const prod = h('select', {}, products.map((p) => h('option', { value: p.product_id }, `${p.name} · ${(p.apr * 100).toFixed(1)}% APR · ${fmt(p.min_amount)}–${fmt(p.max_amount)} · ${p.min_term}–${p.max_term} mo · fee ${(p.origination_fee_pct * 100).toFixed(1)}%`)));
+  const prod = h('select', {}, products.map((p) => h('option', { value: p.product_id }, `${p.name} · ${(p.apr * 100).toFixed(1)}% APR · ${fmt(p.min_amount)}–${fmt(p.max_amount)} · ${p.min_term}–${p.max_term} mo · fee ${(p.origination_fee_pct * 100).toFixed(1)}%` + (p.collateral_kind === 'tse' ? ` · secured by TSE holdings, max LTV ${pct(p.max_ltv)}` : ''))));
   const amt = h('input', { type: 'number', placeholder: 'amount', step: '0.01' }), term = h('input', { type: 'number', placeholder: 'months', style: 'width:90px' });
   const dep = acctSelect('dep', (a) => !a.org_name), rep = acctSelect('rep', (a) => !a.org_name);
   const detail = h('div', {});
+  // TSE-secured products: an affirmed collateral consent, with the Exchange's valuation as an LTV preview.
+  const xs = products.some((p) => p.collateral_kind === 'tse') ? await api('/api/exchange').catch(() => null) : null;
+  const usable = (xs?.consents || []).filter((c) => c.status === 'exchange_affirmed' && !c.loan_id);
+  const consent = h('select', {}, usable.map((c) => h('option', { value: c.consent_id }, `consent up to ${fmt(c.max_obligation)} · given ${when(c.assented)}`)));
+  const waiting = (xs?.consents || []).filter((c) => c.status === 'bank_assented');
+  const preview = h('div', { class: 'mut' });
+  const product = () => products.find((p) => p.product_id === prod.value);
+  let val = null;
+  const showLtv = () => {
+    if (!val) return;
+    const e = Number(val.eligible_collateral), a = Number(amt.value || 0), max = Number(product()?.max_ltv || 0);
+    const ltv = e > 0 ? a / e : Infinity;
+    preview.className = ltv > max ? 'err' : 'mut';
+    preview.textContent = `Eligible collateral on the Exchange: ${fmt(e)}.` + (a ? ` Loan-to-value ${(ltv * 100).toFixed(1)}% (at most ${pct(max)}).` : ` You can borrow up to ${fmt(e * max)}.`);
+  };
+  const loadVal = () => {
+    val = null; preview.className = 'mut'; preview.textContent = consent.value ? 'Checking your holdings on the Exchange…' : '';
+    if (consent.value) api(`/api/exchange/consent/${consent.value}/valuation`).then((v) => { val = v; showLtv(); }, (e) => { preview.className = 'err'; preview.textContent = e.message; });
+  };
+  const secured = h('div', {});
+  const syncSecured = () => {
+    const tse = product()?.collateral_kind === 'tse';
+    secured.replaceChildren(...(!tse ? [] : [
+      !xs?.link || xs.link.status !== 'active' ? h('p', { class: 'err' }, 'Link your Exchange account on the Exchange tab first.') : null,
+      h('div', { class: 'row' }, 'Collateral consent', usable.length ? consent : h('span', { class: 'mut' }, 'none affirmed yet'),
+        h('button', { onclick: () => { consentOpen = 'new'; render(); } }, 'Give a new consent')),
+      waiting.length ? h('p', { class: 'mut' }, `${waiting.length} consent(s) waiting for you to affirm them on the Exchange: `, ...waiting.map((c) => h('a', { href: c.affirm_url, target: '_blank', rel: 'noopener' }, 'affirm '))) : null,
+      preview,
+      h('p', { class: 'mut' }, 'Secured loans are reviewed by staff; nothing is frozen on the Exchange. If your Exchange account gets a margin call you do not cure, the Exchange may sell your holdings and send the cash here to repay the loan.')].filter(Boolean)));
+    if (tse && usable.length) loadVal();
+  };
+  prod.addEventListener('change', syncSecured); consent.addEventListener('change', loadVal); amt.addEventListener('input', showLtv);
+  syncSecured();
+  const calls = loans.filter((l) => l.margin && (l.margin.margin_call || l.margin.call));
   return h('div', {},
+    calls.map((l) => h('div', { class: 'box' }, h('p', { class: 'err' }, `Margin call on the Exchange account that secures your ${l.product} loan. Add cash or holdings on the Exchange, or repay the loan, before the deadline there; otherwise the Exchange may sell your holdings to repay it.`))),
     h('div', { class: 'box' }, h('h2', {}, 'Credit score'), h('span', { class: 'num' }, score.score), h('span', { class: 'mut' }, ' (300–850, from account history and repayments)')),
     h('div', { class: 'box' }, h('h2', {}, 'Apply'), h('div', { class: 'row' }, prod), h('div', { class: 'row' }, amt, term),
-      h('div', { class: 'row' }, 'Proceeds to', dep, 'Repay from', rep),
+      h('div', { class: 'row' }, 'Proceeds to', dep, 'Repay from', rep), secured,
       h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => run(async () => {
-        const r = await api('/api/loans', { body: { product_id: prod.value, amount: amt.value, term_months: Number(term.value), deposit_account: dep.value, repay_account: rep.value } });
+        const tse = product()?.collateral_kind === 'tse';
+        const r = await api('/api/loans', { body: { product_id: prod.value, amount: amt.value, term_months: Number(term.value), deposit_account: dep.value, repay_account: rep.value, ...(tse ? { consent_id: consent.value || null } : {}) } });
         render(); return r;
       }, 'Application submitted.') }, 'Apply'))),
     h('div', { class: 'box' }, h('h2', {}, 'Your loans'), table([
       { t: 'Product', f: (l) => l.product }, { t: 'Principal', n: 1, f: (l) => fmt(l.principal) }, { t: 'Owed', n: 1, f: (l) => fmt(l.outstanding) },
       { t: 'Term', f: (l) => `${l.term_months} mo` }, { t: 'Status', f: (l) => l.status },
+      { t: 'Collateral', f: (l) => l.collateral_kind !== 'tse' ? '' : [`TSE${l.ltv_at_origination ? ` · LTV ${pct(l.ltv_at_origination)} at start` : ''}`,
+        l.margin?.margin_ratio != null ? ` · margin ratio ${pct(l.margin.margin_ratio)}` : '', l.margin?.margin_call ? ' · MARGIN CALL' : ''].join(''), cls: (l) => (l.margin?.margin_call ? 'neg' : '') },
       { t: '', f: (l) => h('button', { onclick: () => run(async () => {
         const d = await api(`/api/loans/${l.loan_id}`);
         detail.replaceChildren(h('h2', {}, 'Schedule'), table([{ t: '#', f: (r) => r.n }, { t: 'Due', f: (r) => r.due }, { t: 'Principal', n: 1, f: (r) => fmt(r.principal) }, { t: 'Interest', n: 1, f: (r) => fmt(r.interest) }, { t: 'Paid', f: (r) => (r.paid ? 'yes' : '') }], d.schedule),
@@ -262,18 +321,37 @@ async function businessView() {
   if (!orgs.find((o) => o.org_id === curOrg)) curOrg = orgs[0]?.org_id;
   const org = orgs.find((o) => o.org_id === curOrg);
   const name = h('input', { placeholder: 'business name' }), handle = h('input', { placeholder: 'handle (a-z 0-9 _)' });
-  const out = h('div', { class: 'box' }, h('h2', {}, 'New business'), h('div', { class: 'row' }, name, handle,
-    h('button', { class: 'pri', onclick: () => run(async () => { const r = await api('/api/orgs', { body: { name: name.value, handle: handle.value } }); curOrg = r.org_id; render(); }) }, 'Create')));
+  const alias = h('input', { placeholder: 'company alias, e.g. TSEInvestmentBank', maxlength: 64, required: true });
+  const out = h('div', { class: 'box' }, h('h2', {}, 'New business'), h('div', { class: 'row' }, name, handle, alias,
+    h('button', { class: 'pri', onclick: () => run(async () => {
+      if (alias.value.trim().length < 2) throw new Error("Enter the company's in-game alias.");
+      const r = await api('/api/orgs', { body: { name: name.value, handle: handle.value, business_name: alias.value } }); curOrg = r.org_id; render();
+    }) }, 'Create')),
+    h('p', { class: 'mut' }, "The company alias is your company's name in the game economy. It is required and must be unique."));
   if (!org) return h('div', {}, h('p', { class: 'mut' }, 'You are not part of a business yet.'), out);
-
+  const picker = h('select', { onchange: (e) => { curOrg = e.target.value; render(); } }, orgs.map((o) => h('option', { value: o.org_id, selected: o.org_id === curOrg }, `${o.name}${o.business_name ? ' · ' + o.business_name : ''} (${o.role})`)));
+  const firm = (await api('/api/minecraft/link').catch(() => ({}))).pay_to || "the bank's firm";
   const can = (p) => ({ owner: 1, admin: 1 }[org.role] || (p === 'pay' && org.role === 'accountant'));
+  const bname = h('input', { placeholder: 'e.g. TSEInvestmentBank', maxlength: 64, value: org.business_name || '' });
+  const saveAlias = h('button', { class: org.business_name ? '' : 'pri', onclick: () => run(async () => {
+    await api(`/api/orgs/${org.org_id}/business-name`, { method: 'PUT', body: { business_name: bname.value } });
+    await render(); say('Company alias saved.', true);
+  }) }, 'Save company alias');
+  // A business without its company alias can do nothing that moves money: ask for it first.
+  if (!org.business_name) return h('div', {},
+    h('div', { class: 'box' }, h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Business'), picker),
+      h('h3', {}, 'Add your company alias to use this business'),
+      can('manage') ? h('div', {}, h('div', { class: 'row' }, 'Company alias', bname, saveAlias),
+        h('p', { class: 'mut' }, `The name ${org.name} uses in the game economy, exactly as it appears in-game. Payments, invoices, payroll and withdrawals stay blocked until it is set.`))
+        : h('p', { class: 'mut' }, "Ask an owner or admin of this business to set the company's alias. Until then, money cannot leave its accounts.")),
+    out);
+
   const [members, approvals, invoices] = await Promise.all([api(`/api/orgs/${org.org_id}/members`), api(`/api/orgs/${org.org_id}/approvals`), api(`/api/orgs/${org.org_id}/invoices`)]);
   const keys = can('manage') ? await api('/api/keys') : [];
   const orgAccts = accts.filter((a) => a.owner_id === org.org_id);
 
   const mh = h('input', { placeholder: '@handle' }), mr = h('select', {}, ['accountant', 'viewer', 'admin'].map((r) => h('option', {}, r)));
   const thr = h('input', { type: 'number', placeholder: 'approval threshold', value: org.approval_threshold || '' });
-  const bname = h('input', { placeholder: 'e.g. TSEInvestmentBank', maxlength: 64, value: org.business_name || '' });
   const ia = h('input', { type: 'number', placeholder: 'amount', step: '0.01' }), idn = h('input', { placeholder: 'description' }), ito = h('input', { placeholder: 'bill to (optional)' });
   const pay = h('textarea', { rows: 4, placeholder: '@handle 250\n@other 300 bonus', style: 'width:100%' }), plabel = h('input', { placeholder: 'batch label' });
   const kscopes = ['merchant:checkout', 'payments:write', 'account:read', 'invoices:write'];
@@ -283,16 +361,11 @@ async function businessView() {
 
   return h('div', {},
     h('div', { class: 'box' }, h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Business'),
-      h('select', { onchange: (e) => { curOrg = e.target.value; render(); } }, orgs.map((o) => h('option', { value: o.org_id, selected: o.org_id === curOrg }, `${o.name} (${o.role})`))),
+      picker,
       h('span', { class: 'mut' }, org.approval_threshold ? `payments ≥ ${fmt(org.approval_threshold)} need a second approver` : 'no approval rule')),
-      // In-game company name, as on the Exchange.
-      can('manage') ? h('div', {},
-        h('div', { class: 'row' }, 'In-game business name', bname, h('button', { onclick: () => run(async () => {
-          await api(`/api/orgs/${org.org_id}/business-name`, { method: 'PUT', body: { business_name: bname.value.trim() || null } });
-          await render(); say(bname.value.trim() ? 'Business name saved.' : 'Business name cleared.', true);
-        }) }, 'Save business name')),
-        h('p', { class: 'mut' }, `The name ${org.name} uses in the game economy. Must be unique.`))
-        : org.business_name ? h('p', { class: 'mut' }, `In-game business name: ${org.business_name}`) : null),
+      // The company's in-game alias, as on the Exchange: routes its payments in and its withdrawals out.
+      can('manage') ? h('div', { class: 'row' }, 'Company alias', bname, saveAlias) : h('p', {}, `Company alias: ${org.business_name}`),
+      h('p', { class: 'mut' }, `In-game payments from ${org.business_name} to ${firm} ("Business payment: ${org.business_name} -> ${firm}") land in this business's first account. DC withdrawals from its accounts pay the firm ${org.business_name}.`)),
     h('div', { class: 'box' }, h('h2', {}, 'Accounts'), table([{ t: 'Account', f: (a) => acctLabel(a) }, { t: 'Balance', n: 1, f: (a) => fmt(a.balance) }], orgAccts),
       can('manage') ? h('div', { class: 'row' }, h('button', { onclick: () => { const n = prompt('Sub-account name'); if (n) run(async () => { await api(`/api/orgs/${org.org_id}/accounts`, { body: { nickname: n } }); render(); }); } }, '+ sub-account'), thr,
         h('button', { onclick: () => run(async () => { await api(`/api/orgs/${org.org_id}`, { method: 'PATCH', body: { approval_threshold: thr.value || null } }); render(); }, 'Saved.') }, 'Set approval threshold')) : null,
@@ -337,13 +410,17 @@ async function withdrawView() {
   const sync = () => {
     const m = method();
     if (!m) return;
+    const biz = accts.find((a) => a.account_id === acct.value && a.owner_kind === 'org');
     dest.style.display = m.linked_minecraft ? 'none' : '';
     terms.textContent = [m.note, m.min_amount && `min ${fmt(m.min_amount)}`, m.max_amount && `max ${fmt(m.max_amount)}`, `fee ${feeText(m.fee_flat, m.fee_pct)}`].filter(Boolean).join(' · ');
-    note.textContent = !m.linked_minecraft ? '' : link.linked
-      ? `Pays your verified Minecraft account${link.username ? ' (' + link.username + ')' : ''}.` + (link.notes ? ' The memo is a coded note of your balances (read it on the Security tab). If it does not fit one memo, it comes as extra 0.01 payouts that you pay.' : '')
-      : 'Link your Minecraft account on the Security tab first. Withdrawals only go to a verified account.';
+    // Business money goes back to the company's in-game firm, never to a member.
+    note.textContent = !m.linked_minecraft ? '' : biz
+      ? (biz.business_name ? `Pays your company's in-game firm (${biz.business_name}).` : "Set the company's alias on the Business tab first.")
+      : link.linked
+        ? `Pays your verified Minecraft account${link.username ? ' (' + link.username + ')' : ''}.` + (link.notes ? ' The memo is a coded note of your balances (read it on the Security tab). If it does not fit one memo, it comes as extra 0.01 payouts that you pay.' : '')
+        : 'Link your Minecraft account on the Security tab first. Withdrawals only go to a verified account.';
   };
-  rail.addEventListener('change', sync); sync();
+  rail.addEventListener('change', sync); acct.addEventListener('change', sync); sync();
   return h('div', {}, depositBox(link),
     h('div', { class: 'box' }, h('h2', {}, 'Withdraw'), methods.length ? h('div', {}, h('div', { class: 'row' }, acct, rail, dest, amt,
       h('button', { class: 'pri', onclick: () => run(async () => {
@@ -357,6 +434,109 @@ async function withdrawView() {
 // "1.00 + 0.5%", or "none".
 const pct = (x) => `${+(Number(x) * 100).toFixed(4)}%`;
 const feeText = (flat, rate) => [Number(flat) && fmt(flat), Number(rate) && pct(rate)].filter(Boolean).join(' + ') || 'none';
+
+// ------------------------------------------------------------------------------ exchange
+// Moving money between BANK. and the Exchange (TSE). Linking, unlinking and every pull are
+// confirmed with a code DM'd on Discord (lib.js api() asks for it).
+const MOVE_STATUS = { sent: 'sent', requested: 'requested', pending: 'pending Exchange approval', settled: 'arrived', failed: 'failed' };
+const CONSENT_STATUS = { bank_assented: 'waiting for you on the Exchange', exchange_affirmed: 'affirmed', bound: 'securing a loan', released: 'released', revoked: 'revoked', expired: 'expired' };
+
+async function exchangeView() {
+  const st = await api('/api/exchange');
+  const f = st.flags, link = st.link, live = link && link.status === 'active';
+  if (!f.enabled) return h('div', {}, h('div', { class: 'box' }, h('h2', {}, 'Exchange'), h('p', { class: 'mut' }, 'Moving money to and from The Stock Exchange is not switched on yet.')));
+  const idem = () => crypto.randomUUID();
+  let linkBody;
+  if (!st.discord) linkBody = h('p', { class: 'err' }, 'Sign in with Discord to link your Exchange account. The link is matched on your Discord account.');
+  else if (!link) {
+    const pick = acctSelect('xacct', (a) => a.owner_kind === 'customer' && ['checking', 'savings'].includes(a.kind) && a.status === 'active');
+    linkBody = h('div', {},
+      h('p', {}, 'Link the Exchange account that uses your Discord account. Pick the BANK. account it sends to and receives from; we DM you a code to confirm.'),
+      h('div', { class: 'row' }, pick, h('button', { class: 'pri', onclick: () => run(async () => {
+        const r = await api('/api/exchange/link', { body: { account_id: pick.value } });
+        await render(); say(r.status === 'active' ? 'Linked.' : 'Link requested. It completes as soon as the Exchange confirms.', true);
+      }) }, 'Link')),
+      h('p', { class: 'mut' }, 'You can also start the link on the Exchange, from the BANK. tile in its Treasury.'));
+  } else linkBody = h('div', {},
+    h('p', { class: live ? 'good' : 'err' }, live ? `Linked to BANK. account no. ${link.account_number} since ${when(link.since)}.`
+      : link.status === 'pending' ? 'Waiting for the Exchange to confirm the link.' : `Suspended${link.reason ? ` (${link.reason.replace('_', ' ')})` : ''}. Unlink and link again.`),
+    h('div', { class: 'row' }, h('button', { class: 'danger', onclick: () => run(async () => { await api('/api/exchange/unlink', { body: {} }); render(); }, 'Unlinked.') }, 'Unlink')),
+    h('p', { class: 'mut' }, 'Unlinking is confirmed with a code. It is not possible while a loan secured by your TSE holdings is open.'));
+
+  const sAmt = h('input', { type: 'number', min: '0', step: '0.01', placeholder: 'amount', style: 'width:140px' });
+  const pAmt = h('input', { type: 'number', min: '0', step: '0.01', placeholder: 'amount', style: 'width:140px' });
+  const send = live && f.deposits ? h('div', { class: 'box pri' }, h('h2', {}, 'Send to the Exchange'),
+    h('div', { class: 'row' }, sAmt, h('button', { class: 'pri', onclick: () => run(async () => {
+      const r = await api('/api/exchange/send', { body: { amount: sAmt.value }, headers: { 'Idempotency-Key': idem() } });
+      await render(); say(Number(r.fee) ? `Sent. Transfer fee ${fmt(r.fee)}.` : 'Sent.', true);
+    }) }, 'Send')),
+    h('p', { class: 'mut' }, `From no. ${link.account_number}, with the memo ${link.deposit_memo}. It shows on the Exchange once its deposit hold ends. The usual transfer fee applies, and a code for ${fmt(cfg.step_up_threshold)} or more.`)) : null;
+  const pull = live && f.pulls ? h('div', { class: 'box' }, h('h2', {}, 'Withdraw from the Exchange'),
+    h('div', { class: 'row' }, pAmt, h('button', { onclick: () => run(async () => {
+      const r = await api('/api/exchange/pull', { body: { amount: pAmt.value } });
+      await render(); say(r.status === 'pending' || r.status === 'requested' ? 'Requested. It is pending Exchange approval.' : 'Done.', true);
+    }) }, 'Request withdrawal')),
+    h('p', { class: 'mut' }, `Asks the Exchange to pay ${pAmt.value ? fmt(pAmt.value) : 'the amount'} into no. ${link.account_number}. Every request is confirmed with a code, the Exchange DMs you, and its staff approve it (pending Exchange approval) before the money arrives here.`)) : null;
+  const moves = h('div', { class: 'box' }, h('h2', {}, 'Recent moves'), table([
+    { t: 'When', f: (m) => when(m.created) }, { t: 'Direction', f: (m) => (m.direction === 'send' ? 'to the Exchange' : 'from the Exchange') },
+    { t: 'Amount', n: 1, f: (m) => fmt(m.amount) }, { t: 'Fee', n: 1, f: (m) => (Number(m.fee) ? fmt(m.fee) : '') },
+    { t: 'Status', f: (m) => (MOVE_STATUS[m.status] || m.status) + (m.settled_amount && m.settled_amount !== m.amount ? ` (${fmt(m.settled_amount)} arrived)` : '') + (m.error ? ` · ${m.error}` : '') }], st.moves));
+  const consents = f.secured_loans && live ? h('div', { class: 'box' }, h('h2', {}, 'TSE collateral consents'),
+    h('p', { class: 'mut' }, 'A consent lets BANK. lend against your TSE holdings. You give it here, then affirm it on the Exchange.'),
+    table([{ t: 'Given', f: (c) => when(c.assented) }, { t: 'Cap', n: 1, f: (c) => fmt(c.max_obligation) }, { t: 'Status', f: (c) => CONSENT_STATUS[c.status] || c.status },
+      { t: '', f: (c) => h('span', {},
+        c.status === 'bank_assented' ? h('a', { href: c.affirm_url, target: '_blank', rel: 'noopener' }, 'Affirm on the Exchange') : null, ' ',
+        ['bank_assented', 'exchange_affirmed'].includes(c.status) ? h('button', { class: 'danger', onclick: () => run(async () => { await api('/api/exchange/consent/revoke', { body: { consent_id: c.consent_id } }); render(); }, 'Consent revoked.') }, 'revoke') : null) }], st.consents),
+    h('div', { class: 'row' }, h('button', { onclick: () => { consentOpen = 'new'; render(); } }, 'Give a new consent'))) : null;
+  return h('div', {}, h('div', { class: 'box' }, h('h2', {}, 'Exchange account'), linkBody), send, pull, consents, moves);
+}
+
+// The consent behind a TSE-secured loan, modelled on the advisement: the full text, two boxes, a
+// code, then the second step on the Exchange's own page, with this page following its status.
+async function consentView() {
+  let t;
+  try { t = await api('/api/exchange/consent-text'); } catch (e) { consentOpen = null; await render(); return say(e.message); }
+  const back = () => { consentOpen = null; tab = 'loans'; render(); };
+  const err = h('div', { class: 'err', role: 'status' });
+  const frame = (...kids) => root.replaceChildren(h('div', { class: 'gate wide advis' }, h('h1', {}, 'Bank'),
+    h('div', { class: 'box' }, ...kids, err), h('div', { class: 'foot' }, '··· Dollars are an in-game currency. Not a real bank. ···')), belt());
+  if (consentOpen !== 'new') {
+    const c = consentOpen;
+    const status = h('p', {});
+    const show = (x) => {
+      status.className = x.status === 'exchange_affirmed' ? 'good' : x.status === 'bank_assented' ? 'mut' : 'err';
+      status.textContent = x.status === 'exchange_affirmed' ? 'Affirmed on the Exchange. You can now apply for a secured loan on the Loans tab.'
+        : x.status === 'bank_assented' ? 'Waiting for you to affirm it on the Exchange…' : `This consent is ${CONSENT_STATUS[x.status] || x.status}.`;
+    };
+    show(c);
+    const timer = setInterval(async () => {
+      if (!status.isConnected) return clearInterval(timer);
+      try { const x = await api(`/api/exchange/consent/${c.consent_id}`); show(x); if (x.status !== 'bank_assented') clearInterval(timer); } catch (e) { err.textContent = e.message; }
+    }, 5000);
+    return frame(h('h2', {}, 'Step 2: affirm on the Exchange'),
+      h('p', {}, `Your consent (cap ${fmt(c.max_obligation)}) is recorded here. It only takes effect once you affirm it on the Exchange, with a code from the Exchange.`),
+      h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => window.open(c.affirm_url, '_blank', 'noopener') }, 'Affirm on the Exchange')),
+      status, h('p', { class: 'mut' }, `It expires unused on ${when(c.expires)}.`),
+      h('div', { class: 'row' }, h('button', { onclick: back }, 'Back to loans')));
+  }
+  const cap = h('input', { type: 'number', min: '1', step: '0.01', placeholder: 'most you may owe', style: 'width:160px' });
+  const data = h('input', { type: 'checkbox' }), liq = h('input', { type: 'checkbox' });
+  const go = h('button', { class: 'pri', disabled: true, onclick: async () => {
+    err.textContent = '';
+    try { consentOpen = await api('/api/exchange/consent', { body: { max_obligation: cap.value, data_access: data.checked, liquidation: liq.checked, text_sha256: t.sha256 } }); render(); }
+    catch (e) { err.textContent = twofaError(e.message); }
+  } }, 'Give consent');
+  const sync = () => { go.disabled = !(data.checked && liq.checked && Number(cap.value) > 0); };
+  [data, liq].forEach((x) => x.addEventListener('change', sync)); cap.addEventListener('input', sync);
+  return frame(h('h2', {}, 'Consent: your TSE holdings and a BANK. loan'),
+    h('pre', { class: 'consent', style: 'white-space:pre-wrap' }, t.text),
+    h('p', { class: 'mut' }, `Version ${t.version} · sha256 ${t.sha256.slice(0, 16)}…`),
+    h('div', { class: 'row' }, 'Cap: the most I may owe BANK. under this consent', cap),
+    h('label', { class: 'ack' }, data, ' I allow the Exchange to show BANK. my holdings, prices, haircuts and margin state (section 1).'),
+    h('label', { class: 'ack' }, liq, ' I accept that the Exchange\'s margin engine may sell my holdings on an uncured margin call and send ALL remaining cash in my Exchange account to BANK. (section 2).'),
+    h('div', { class: 'row' }, go, h('button', { onclick: back }, 'Cancel')),
+    h('p', { class: 'mut' }, 'We DM you a code to confirm. Then you affirm it on the Exchange.'));
+}
 
 // ------------------------------------------------------------------------------ advisement
 // Shown once, after the first sign-in, before the console. Everything a new customer should know

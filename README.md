@@ -18,6 +18,7 @@ Live at https://bank.installe.us. Login is Discord OAuth plus a 2FA code; nginx 
 | `app/services/lending.py` | Loan products, scoring, schedule, autopay, late fees, payoff, write-off. |
 | `app/services/rails.py` | Rail contract, deposits, withdrawals (ambiguous = held, never refunded). |
 | `app/services/jobs.py`, `app/worker.py` | Interest, schedules, statements, reconciliation; singleton worker. |
+| `app/services/support.py`, `app/support_bot.py` | Support tickets and the #bank_support Discord bot. |
 | `app/api/` | HTTP routes. `admin.py` is role-gated; `rails_api.py` is HMAC-gated. |
 | `migrations/` | Idempotent SQL, replayed on every boot in filename order. |
 
@@ -71,15 +72,48 @@ BANK_DEV_LOGIN=false
 
 * In the Discord developer portal (the Exchange's app → OAuth2 → Redirects), add
   `https://bank.installe.us/auth/discord/callback`.
-* The bank sends DMs over the REST API only and never opens a gateway connection, so it does not
-  interfere with the Exchange's running bot. A user must share a server with the bot and allow DMs
-  from server members, the same as on the Exchange.
+* The bank sends DMs over the REST API. Its only gateway connection is the support bot (next
+  section), which listens without touching anything the Exchange's bot owns. A user must share a
+  server with the bot and allow DMs from server members, the same as on the Exchange.
 * The blacklist role is checked live at login, where it fails closed if Discord can't be reached.
   It is checked again on `/auth/me`, cached for 5 minutes, and a blacklisted user is signed out
   everywhere.
 * Differences from the Exchange, on purpose: the OAuth state is also bound to the browser by a
   cookie, the code hash is salted with the challenge id, and resent codes still count towards the
   resend limit. (The Exchange deletes them, so its limit never triggers.)
+
+## Support tickets (#bank_support)
+
+Ported from the Exchange's ticket system, without its requirement for an Exchange account. A
+ticket belongs to a Discord user, so anyone in the guild can open one from the panel in
+#bank_support. If that Discord id is a bank customer, the ticket is linked to them and carries a
+snapshot of their accounts for staff. Customers can also open and answer tickets on the Support
+tab, and admins work the queue in Admin → Tickets.
+
+* Each ticket (`BNK-000001`) gets a private thread under #bank_support. The opener and all staff
+  are added to it. Replies in the thread and on the web are the same conversation. Closing a ticket
+  deletes its thread after 10 seconds, and when staff close it the opener gets a transcript by DM.
+  "Close in 24h" is cancelled by any reply; otherwise the worker closes the ticket when it is due.
+* Thread commands: `!close` (staff or the opener), and `!resolve`, `!reopen` and `!snapshot`
+  (staff only).
+* Staff means bank admins (`role='admin'` or `BANK_ADMIN_DISCORD_IDS`), anyone holding a role in
+  `BANK_SUPPORT_STAFF_ROLE_IDS`, and anyone with Manage Threads in the guild.
+* A user can have at most 5 open tickets. Bans (Admin → Tickets) are by Discord id.
+* Everything the bank sends to Discord goes over REST from whichever process made the change.
+  `app/support_bot.py` (compose service `support-bot`) is a gateway client on the **Exchange's
+  bot token**, so Discord delivers every event to both bots. It stays out of the Exchange's way:
+  its custom_ids all start with `bank_ticket_`, it acts only on bank ticket threads under
+  #bank_support, it requests no members intent, and it has no command tree, so it can never
+  overwrite the Exchange's slash commands. Don't add any of those things to it.
+* The Exchange's speak gate (`DISCORD_SPEAK_GATE_ROLE_ID`, off as of 2026-10-22) would delete
+  ticket-thread messages from members without its role. If it is ever turned on, exempt
+  #bank_support threads there.
+
+```
+BANK_SUPPORT_CHANNEL_ID=            # optional; else found by name, or created (needs Manage Channels)
+BANK_SUPPORT_CHANNEL_NAME=bank_support
+BANK_SUPPORT_STAFF_ROLE_IDS=<role,role>   # e.g. the Exchange's SUPPORT_TICKET_CLOSER_ROLE_IDS
+```
 
 ## Invariants worth knowing before you change anything
 
@@ -179,14 +213,23 @@ BANK_DC_FIRM_NAME=TSEGovtBank
   on `txnId`). The first poll after enabling only sets a watermark: nothing from before that is
   ever credited (override with `BANK_DC_INBOUND_SINCE` on purpose). A payment is credited to
   (1) an account number in its memo, which also lets players pay a business in-game, otherwise
-  (2) the sender's verified Minecraft account's checking, otherwise (3) it is parked in Admin ->
-  Unmatched deposits.
+  (2) for `Business payment: PAYER -> <our firm>`, the business whose company alias is PAYER
+  (its first checking, "Operating"; case and spacing ignored), otherwise (3) the sender's verified
+  Minecraft account's checking, otherwise (4) it is parked in Admin -> Unmatched deposits.
 * **Linking:** Security tab -> Minecraft account. The customer needs 2FA, pays a unique 2-decimal
   amount from their Minecraft account, and the poller links the sender. That payment is credited to
   them. One Minecraft account can belong to one customer. Unlinking needs a 2FA code.
 * **Withdrawals:** only to the verified Minecraft account (the client cannot choose a
-  destination); it can be paid out as soon as it is linked. A 4xx from DC reverses the
+  destination); it can be paid out as soon as it is linked. A business account's withdrawal goes
+  to its company's in-game firm instead (`transferToFirm`, destination `firm:<alias>`, no balance
+  note), fixed when requested and re-checked when paid. A 4xx from DC reverses the
   withdrawal; a timeout, 5xx or 409 is `held` for an admin, because the money may have moved.
+* **Company alias:** every business must give its company's in-game name (`orgs.business_name`,
+  the Exchange's `business_account_name`): 2-64 of `A-Za-z0-9 ._&'-`, no `->`, unique ignoring
+  case, never our own or a watched firm's name, and never another player's linked Minecraft name.
+  It is required to create a business and cannot be cleared. A business without one (created
+  before this) can receive money but nothing leaves it (`409 business_name_required`) until an
+  owner, admin member or bank admin sets it (Business tab, or Admin -> customer -> Businesses).
 * **Check it:** Admin -> Health shows balance, linked count and unmatched count, and
   `GET /admin/dc/status` returns the same. `GET /admin/treasury` shows system, partner and
   liability balances, the DC float against `rails.rail_backing`, and the last reconcile;
@@ -248,8 +291,8 @@ usable for disaster recovery, disputes and reconciliation. The code is in `app/n
   account closes and scheduled payments all step up (a DM'd code) at or above
   `BANK_STEP_UP_THRESHOLD` when the money goes to someone else, and all of them queue for a second
   member when they leave an org account at or above its approval threshold. Only the org owner
-  can change that threshold. New outflow paths must call `business.maybe_queue_for_approval` and
-  `accounts.needs_step_up`.
+  can change that threshold. New outflow paths must call `business.maybe_queue_for_approval` (it
+  also refuses a business without its company alias) and `accounts.needs_step_up`.
 * **Admin actions that move money or access are confirmed too.** Reversing a journal, resolving a
   held withdrawal or an unmatched deposit, freezing a customer or account, changing limits,
   approving or writing off a loan and creating a partner client return 202 with `retry: true`;

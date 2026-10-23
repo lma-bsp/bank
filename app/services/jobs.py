@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.services import accounts as accts
-from app.services import ledger, lending, notes
+from app.services import business, ledger, lending, notes
 from app.services.audit import audit
 from app.services.ledger import LedgerError, Leg, post_journal
 
@@ -53,6 +53,9 @@ async def run_scheduled(conn: AsyncConnection, now: datetime) -> dict:
             async with conn.begin_nested():
                 if "pay" not in await accts.access(conn, who, frm):
                     raise LedgerError("creator no longer has access to the source account")
+                org = await business.org_of_account(conn, frm)
+                if org:
+                    await business.require_alias(conn, org[0])
                 await accts.transfer(
                     conn,
                     actor=who,
@@ -369,6 +372,7 @@ async def run_daily(conn: AsyncConnection, now: datetime) -> dict:
         ("reconcile", lambda: reconcile(conn)),
         ("note_reconcile", lambda: reconcile_notes(conn)),
         ("prune_rail_events", lambda: prune_rail_events(conn, now)),
+        ("exchange_reconcile", lambda: lending.reconcile_orphan_binds(conn, now)),
     ]
     for name, fn in steps:
         done = (

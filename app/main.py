@@ -14,9 +14,11 @@ from app.api import (
     admin_views,
     auth_routes,
     business,
+    exchange,
     lending,
     merchant,
     rails_api,
+    support,
 )
 from app.api import cards as cards_api
 from app.db import SessionLocal, apply_migrations
@@ -97,7 +99,9 @@ for r in (
     cards_api.router,
     merchant.router,
     lending.router,
+    exchange.router,
     rails_api.router,
+    support.router,
     admin_views.router,
     admin_treasury.router,
     admin.router,

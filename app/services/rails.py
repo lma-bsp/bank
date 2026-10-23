@@ -160,6 +160,7 @@ async def _post_deposit(conn, rail: str, external_id: str, amount: Decimal, dest
 
 
 EXCHANGE_RAIL = "dc_exchange"
+FIRM_PREFIX = "firm:"  # a payout destination naming an in-game firm (a business account)
 
 
 async def record_exchange_move(conn: AsyncConnection, tx: RailTx) -> str:
@@ -530,6 +531,16 @@ async def execute_withdrawal(conn: AsyncConnection, customer_id: UUID, p: dict) 
     ).first()
     if existing:
         return {"withdrawal_id": str(wid), "status": existing[0], "replayed": True}
+    firm = None
+    if getattr(rail, "uses_linked_minecraft", False):
+        # Fixed when requested, re-checked here: a business account pays its company's firm and
+        # nothing else does. An alias changed while this waited for approval fails cleanly.
+        from app.services import business
+
+        firm = await business.payout_firm(conn, account_id)
+        asked = p["destination"] if p["destination"].startswith(FIRM_PREFIX) else None
+        if firm != asked:
+            raise HTTPException(409, "the payout destination changed, please withdraw again")
     # Re-checked here, not only at request time: the method may have changed during step-up.
     method = await settings_admin.get_method(conn, p["rail"])
     if purpose == "balance_note":
@@ -541,7 +552,7 @@ async def execute_withdrawal(conn: AsyncConnection, customer_id: UUID, p: dict) 
         fee = settings_admin.fee(amount, method["fee_flat"], method["fee_pct"])
     # A balance note that does not fit one memo goes out as extra 0.01 payouts, paid by the
     # customer like the rest, so they count everywhere the amount does.
-    note_on = notes.enabled(rail)
+    note_on = notes.enabled(rail) and not firm  # notes are a person's own balances
     try:
         n_parts = await notes.parts_needed(conn, customer_id) if note_on else 1
     except notecodec.NoteError as e:
@@ -837,6 +848,8 @@ async def notify_partner_if_settlement(
         )
     ).scalar()
     if client:
+        from app.services.exchange_link import link_ref_for_journal
+
         await webhooks.emit(
             conn,
             "rail_client",
@@ -847,6 +860,8 @@ async def notify_partner_if_settlement(
                 "amount": str(amount),
                 "memo": memo,
                 "from": from_label,
+                # The Exchange credits by this (the sender's link), never by the memo.
+                "link_ref": await link_ref_for_journal(conn, journal_id, to_account),
             },
         )
 

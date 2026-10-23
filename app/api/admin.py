@@ -260,6 +260,155 @@ async def put_note_schedule(
     return await _note_schedule_view(conn)
 
 
+class OwnTransfers(BaseModel):
+    enabled: bool
+
+
+@router.get("/own-transfers")
+async def get_own_transfers(
+    _: Customer = Depends(require_admin), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    return await settings_admin.own_transfers(conn)
+
+
+@router.put("/own-transfers")
+async def put_own_transfers(
+    body: OwnTransfers,
+    admin: Customer = Depends(require_admin),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    out = await settings_admin.save_own_transfers(conn, body.model_dump())
+    await audit(
+        conn,
+        actor_kind="customer",
+        actor_id=str(admin.customer_id),
+        action="settings.own_transfers",
+        detail=out,
+    )
+    return out
+
+
+class ExchangeFlags(BaseModel):
+    enabled: bool
+    deposits: bool
+    pulls: bool
+    secured_loans: bool
+
+
+@router.get("/exchange-settings")
+async def get_exchange_settings(
+    _: Customer = Depends(require_admin), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    from app.services import exchange_client
+
+    return {
+        **await settings_admin.exchange_settings(conn),
+        "configured": exchange_client.configured(),
+    }
+
+
+@router.put("/exchange-settings")
+async def put_exchange_settings(
+    body: ExchangeFlags,
+    admin: Customer = Depends(require_admin),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    out = await settings_admin.save_exchange_settings(conn, body.model_dump())
+    await audit(
+        conn,
+        actor_kind="customer",
+        actor_id=str(admin.customer_id),
+        action="settings.exchange",
+        detail=out,
+    )
+    return out
+
+
+@router.get("/exchange")
+async def exchange_overview(
+    _: Customer = Depends(require_admin), conn: AsyncConnection = Depends(get_conn)
+) -> dict:
+    """Links, Exchange calls that failed or keep failing, and TSE-secured loans with the margin
+    state the Exchange last reported."""
+    links = (
+        await conn.execute(
+            text(
+                "SELECT l.link_id, c.handle, a.number, l.status, l.status_reason, l.initiated_by, "
+                "l.created_ts, l.link_ref FROM exchange_links l JOIN customers c USING (customer_id) "
+                "JOIN accounts a USING (account_id) ORDER BY l.created_ts DESC LIMIT 100"
+            )
+        )
+    ).all()
+    outbox = (
+        await conn.execute(
+            text(
+                "SELECT outbox_id, kind, idem_key, status, attempts, last_error, next_attempt_ts, "
+                "created_ts FROM exchange_outbox WHERE status='failed' "
+                "OR (status='pending' AND attempts > 0) ORDER BY outbox_id DESC LIMIT 100"
+            )
+        )
+    ).all()
+    loans = (
+        await conn.execute(
+            text(
+                "SELECT l.loan_id, c.handle, l.principal, l.status, COALESCE(-b.balance, 0), "
+                "l.ltv_at_origination, l.collateral_value_at_origination, l.obligation_seq, "
+                "l.obligation_synced_amount, l.obligation_synced_ts, l.margin_state, k.status "
+                "FROM loans l JOIN customers c USING (customer_id) "
+                "LEFT JOIN account_balances b ON b.account_id = l.loan_account "
+                "LEFT JOIN exchange_collateral_consents k ON k.consent_id = l.consent_id "
+                "WHERE l.collateral_kind='tse' ORDER BY l.created_ts DESC LIMIT 100"
+            )
+        )
+    ).all()
+    s = lambda v: None if v is None else str(v)  # noqa: E731
+    return {
+        "links": [
+            {
+                "link_id": str(r[0]),
+                "customer": r[1],
+                "account": r[2],
+                "status": r[3],
+                "reason": r[4],
+                "initiated_by": r[5],
+                "created": r[6].isoformat(),
+                "link_ref": r[7],
+            }
+            for r in links
+        ],
+        "outbox": [
+            {
+                "outbox_id": r[0],
+                "kind": r[1],
+                "key": r[2],
+                "status": r[3],
+                "attempts": r[4],
+                "error": r[5],
+                "next_attempt": r[6].isoformat(),
+                "created": r[7].isoformat(),
+            }
+            for r in outbox
+        ],
+        "loans": [
+            {
+                "loan_id": str(r[0]),
+                "customer": r[1],
+                "principal": str(r[2]),
+                "status": r[3],
+                "outstanding": str(r[4]),
+                "ltv_at_origination": s(r[5]),
+                "collateral_value": s(r[6]),
+                "obligation_seq": r[7],
+                "synced_amount": s(r[8]),
+                "synced": r[9].isoformat() if r[9] else None,
+                "margin": r[10],
+                "consent": r[11],
+            }
+            for r in loans
+        ],
+    }
+
+
 class Pages(BaseModel):
     disabled: list[str] = Field(max_length=len(settings_admin.PAGES))
 
@@ -437,6 +586,115 @@ async def reverse(
 
 # --- lending -------------------------------------------------------------------------------
 
+LOAN_PRODUCT_FIELDS = (
+    "apr",
+    "min_amount",
+    "max_amount",
+    "min_term",
+    "max_term",
+    "origination_fee_pct",
+    "late_fee",
+    "min_score",
+    "auto_approve_score",
+    "max_ltv",
+    "active",
+)
+
+
+@router.get("/loan-products")
+async def get_loan_products(
+    _: Customer = Depends(require_admin), conn: AsyncConnection = Depends(get_conn)
+) -> list[dict]:
+    rows = (
+        (
+            await conn.execute(
+                text(
+                    f"SELECT product_id, name, collateral_kind, {', '.join(LOAN_PRODUCT_FIELDS)} "
+                    "FROM loan_products ORDER BY name"
+                )
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [
+        {k: (str(v) if isinstance(v, (Decimal, UUID)) else v) for k, v in r.items()} for r in rows
+    ]
+
+
+class LoanProductIn(BaseModel):
+    """Only fields present in the request change. max_ltv accepts null (unsecured products)."""
+
+    apr: Decimal | None = Rate
+    min_amount: Decimal | None = Money
+    max_amount: Decimal | None = Money
+    min_term: int | None = Field(default=None, ge=1, le=60)
+    max_term: int | None = Field(default=None, ge=1, le=60)
+    origination_fee_pct: Decimal | None = Rate
+    late_fee: Decimal | None = Money
+    min_score: int | None = Field(default=None, ge=0, le=100000)
+    auto_approve_score: int | None = Field(default=None, ge=0, le=100000)
+    max_ltv: Decimal | None = Field(default=None, gt=0, lt=1, max_digits=8, decimal_places=6)
+    active: bool | None = None
+
+
+@router.put("/loan-products/{product_id}")
+async def put_loan_product(
+    product_id: UUID,
+    body: LoanProductIn,
+    request: Request,
+    admin: Customer = Depends(require_admin),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    changes = {k: getattr(body, k) for k in body.model_fields_set}
+    bad = [k for k, v in changes.items() if v is None and k != "max_ltv"]
+    if bad:
+        raise HTTPException(400, f"{bad[0]} cannot be empty")
+    if not changes:
+        raise HTTPException(400, "nothing to change")
+    cur = (
+        (
+            await conn.execute(
+                text(
+                    f"SELECT collateral_kind, {', '.join(LOAN_PRODUCT_FIELDS)} FROM loan_products "
+                    "WHERE product_id=:p FOR UPDATE"
+                ),
+                {"p": product_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if cur is None:
+        raise HTTPException(404, "loan product not found")
+    m = {**cur, **changes}
+    if m["min_amount"] > m["max_amount"] or m["min_term"] > m["max_term"]:
+        raise HTTPException(400, "minimum is above maximum")
+    if m["collateral_kind"] == "tse":
+        # The loan must not open inside the Exchange's maintenance margin.
+        ceiling = 1 - Decimal(settings.exchange_maintenance_margin)
+        if m["max_ltv"] is None or not (0 < m["max_ltv"] < ceiling):
+            raise HTTPException(400, f"max LTV must be above 0 and below {ceiling:.2%}")
+    await admin_step_up(
+        conn,
+        request,
+        admin,
+        {"product_id": str(product_id), **{k: str(v) for k, v in changes.items()}},
+    )
+    sets = ", ".join(f"{k}=:{k}" for k in changes)
+    await conn.execute(
+        text(f"UPDATE loan_products SET {sets} WHERE product_id=:p"), {**changes, "p": product_id}
+    )
+    await audit(
+        conn,
+        actor_kind="customer",
+        actor_id=str(admin.customer_id),
+        action="settings.loan_product",
+        target=str(product_id),
+        detail={k: None if v is None else str(v) for k, v in changes.items()},
+    )
+    return {"ok": True}
+
 
 @router.get("/loans")
 async def loans(
@@ -448,8 +706,10 @@ async def loans(
         await conn.execute(
             text(
                 "SELECT l.loan_id, c.handle, p.name, l.principal, l.term_months, l.score, l.status, "
-                "l.created_ts FROM loans l JOIN customers c USING (customer_id) JOIN loan_products p "
-                "USING (product_id) WHERE l.status=:s ORDER BY l.created_ts"
+                "l.created_ts, l.collateral_kind, l.ltv_at_origination, "
+                "l.collateral_value_at_origination FROM loans l JOIN customers c USING "
+                "(customer_id) JOIN loan_products p USING (product_id) WHERE l.status=:s "
+                "ORDER BY l.created_ts"
             ),
             {"s": status},
         )
@@ -464,6 +724,9 @@ async def loans(
             "score": r[5],
             "status": r[6],
             "created": r[7].isoformat(),
+            "collateral_kind": r[8],
+            "ltv": None if r[9] is None else str(r[9]),
+            "collateral_value": None if r[10] is None else str(r[10]),
         }
         for r in rows
     ]

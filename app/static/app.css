@@ -159,3 +159,8 @@ a.csv{font:8px/1.6 var(--pixel);text-transform:uppercase;text-decoration:none;co
 a.csv:active{transform:translate(3px,3px);box-shadow:none}
 @media (max-width:600px){.filters input,.filters select{width:100%}}
 td .pill{margin-left:6px}
+/* support tickets (tickets.js) */
+.tickets-thread{display:flex;flex-direction:column;gap:8px;margin-bottom:10px;max-height:520px;overflow-y:auto}
+.tmsg{border:2px solid var(--ink);padding:8px 10px;background:var(--card)}
+.tmsg.admin{background:var(--mint2)}
+.tmsg.system{border-style:dashed;font-size:13px}

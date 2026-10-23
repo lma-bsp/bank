@@ -1,9 +1,17 @@
 import secrets
 
 
-async def make_org(owner, name="Acme"):
+def alias() -> str:
+    """A company alias unique in the shared test database."""
+    return "Co " + secrets.token_hex(4)
+
+
+async def make_org(owner, name="Acme", business_name=None):
     handle = "org_" + secrets.token_hex(4)
-    r = await owner.post("/api/orgs", json={"name": name, "handle": handle})
+    r = await owner.post(
+        "/api/orgs",
+        json={"name": name, "handle": handle, "business_name": business_name or alias()},
+    )
     assert r.status_code == 200, r.text
     await owner.refresh()
     orgs = (await owner.get("/api/orgs")).json()

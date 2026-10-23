@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS twofa_challenges (
 ALTER TABLE twofa_challenges DROP CONSTRAINT IF EXISTS twofa_purpose_known;
 ALTER TABLE twofa_challenges ADD CONSTRAINT twofa_purpose_known
     CHECK (purpose IN ('login', 'transfer', 'withdrawal', 'invoice', 'minecraft_unlink',
-                       'account_close', 'schedule', 'checkout', 'admin_action'));
+                       'account_close', 'schedule', 'checkout', 'admin_action',
+                       'exchange_link', 'exchange_pull', 'exchange_consent'));
 CREATE INDEX IF NOT EXISTS twofa_challenges_recent_idx
     ON twofa_challenges (customer_id, purpose, created_ts DESC);

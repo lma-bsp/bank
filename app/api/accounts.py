@@ -216,6 +216,49 @@ async def create_transfer(
     return {**resp, "replayed": not r.created}
 
 
+class OwnTransferIn(BaseModel):
+    from_account: UUID
+    to_account: UUID
+    amount: Decimal = Amount
+    memo: str | None = Field(default=None, max_length=80)
+
+
+@router.post("/transfers/own")
+async def own_transfer(
+    body: OwnTransferIn,
+    idempotency_key: str | None = Header(default=None, max_length=80),
+    customer: Customer = Depends(current_customer),
+    conn: AsyncConnection = Depends(get_conn),
+) -> dict:
+    """Move money between two of the customer's personal accounts (not org accounts). Off
+    unless an admin turns it on; admins can always use it, as with switched-off pages."""
+    from app.services import settings_admin
+
+    if customer.role != "admin" and not (await settings_admin.own_transfers(conn))["enabled"]:
+        raise HTTPException(403, "this feature is currently disabled")
+    owned = (
+        await conn.execute(
+            text(
+                "SELECT count(*) FROM accounts WHERE account_id = ANY(:ids) "
+                "AND owner_kind='customer' AND owner_id = :o"
+            ),
+            {"ids": [body.from_account, body.to_account], "o": str(customer.customer_id)},
+        )
+    ).scalar_one()
+    if owned != len({body.from_account, body.to_account}):
+        raise HTTPException(404, "account not found")
+    r = await svc.transfer(
+        conn,
+        actor=customer.customer_id,
+        from_account=body.from_account,
+        to_account=body.to_account,
+        amount=body.amount,
+        memo=body.memo,
+        idempotency_key=svc.new_idem(customer.customer_id, idempotency_key),
+    )
+    return {"status": "posted", "journal_id": str(r.journal_id), "replayed": not r.created}
+
+
 class Confirm(BaseModel):
     challenge_id: str = Field(min_length=10, max_length=100)
     code: str = Field(min_length=6, max_length=6)
@@ -255,6 +298,10 @@ async def confirm(
         conn, customer, body.challenge_id, body.code, request=request
     )
     if purpose == "transfer":
+        if p.get("exchange_move"):
+            from app.services import exchange_link
+
+            await exchange_link.check_send(conn, customer, p)
         r = await svc.transfer(
             conn,
             actor=customer.customer_id,
@@ -265,6 +312,10 @@ async def confirm(
             idempotency_key=p["idem"],
         )
         resp = {"status": "posted", "journal_id": str(r.journal_id), "fee": str(r.fee)}
+        if p.get("exchange_move"):  # a send to the Exchange (exchange_link.send_to_exchange)
+            from app.services import exchange_link
+
+            await exchange_link.record_send(conn, customer.customer_id, p, r)
         await conn.execute(
             text(
                 "INSERT INTO idempotent_requests (scope, idem_key, request_hash, response) "
@@ -305,6 +356,18 @@ async def confirm(
         from app.services import cards
 
         return await cards.pay_checkout_with_account(conn, customer, p["token"], UUID(p["from"]))
+    if purpose in ("exchange_link", "exchange_pull", "exchange_consent"):
+        from app.services import exchange_link, settings_admin
+
+        if customer.role != "admin" and "exchange" in await settings_admin.disabled_pages(conn):
+            raise HTTPException(403, "this feature is currently disabled")
+        if purpose == "exchange_pull":
+            return await exchange_link.execute_pull(conn, customer, p)
+        if purpose == "exchange_consent":
+            return await exchange_link.complete_consent(conn, customer, p)
+        if p.get("action") == "unlink":
+            return await exchange_link.unlink(conn, customer, p)
+        return await exchange_link.complete_link(conn, customer, p)
     raise HTTPException(400, "unknown challenge purpose")
 
 

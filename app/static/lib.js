@@ -47,6 +47,7 @@ export function twofaError(detail) {
     resend_rate_limit: 'Too many resend requests. Wait a few minutes and try again.',
     twofa_dm_blocked: 'Could not deliver the code. Make sure the TSE bot can DM you.',
     twofa_bot_unavailable: 'The code could not be sent right now. Please try again in a few minutes.',
+    business_name_required: "Set the company's alias on the Business tab first.",
   }[detail] || detail || 'Verification failed.';
 }
 // Large payments: a code is DM'd on Discord. Empty input asks for a new code.

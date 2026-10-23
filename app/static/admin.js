@@ -2,6 +2,7 @@
 // Drill-down GETs are gated server-side (428 admin_view_locked); lib.js api() unlocks once with
 // a Discord code and replays. Everything from the server goes in via h() (textContent).
 import { h, fmt, when, api, say, run, table, qs, pager, csvLink, unlockView } from './lib.js';
+import { ticketsSub } from './tickets.js';
 
 // ------------------------------------------------------------------------------ state
 // Module-level, so it survives render() (which rebuilds the whole page).
@@ -17,7 +18,7 @@ const st = {
 };
 
 const SUBS = [['overview', 'Overview'], ['accounts', 'Accounts'], ['customers', 'Customers'], ['ledger', 'Ledger'],
-  ['treasury', 'Treasury'], ['logs', 'Logs'], ['settings', 'Settings']];
+  ['tickets', 'Tickets'], ['treasury', 'Treasury'], ['logs', 'Logs'], ['settings', 'Settings']];
 
 const render = () => ctx.render();
 const go = (k, then) => { sub = k; if (then) then(); render(); };
@@ -25,7 +26,7 @@ const go = (k, then) => { sub = k; if (then) then(); render(); };
 export async function adminView(c) {
   ctx = c;
   const view = { overview: overviewSub, accounts: accountsSub, customers: customersSub, ledger: ledgerSub,
-    treasury: treasurySub, logs: logsSub, settings: settingsSub }[sub] || overviewSub;
+    tickets: () => ticketsSub({ render, me: ctx.me, openCustomer, filterRow, opts }), treasury: treasurySub, logs: logsSub, settings: settingsSub }[sub] || overviewSub;
   let boxes;
   try { boxes = await view(); } catch (e) { boxes = [box('Admin', h('p', { class: 'err' }, e.message), row(h('button', { onclick: render }, 'Try again')))]; }
   return h('div', {},
@@ -123,6 +124,8 @@ async function securityBox() {
 async function loansBox() {
   const loans = await api('/admin/loans');
   return box('Loan applications', table([{ t: 'Who', f: (l) => '@' + l.customer }, { t: 'Product', f: (l) => l.product }, { t: 'Amount', n: 1, f: (l) => fmt(l.principal) }, { t: 'Score', n: 1, f: (l) => l.score },
+    // TSE-secured: approving re-values the holdings and binds the loan on the Exchange first.
+    { t: 'TSE', f: (l) => (l.collateral_kind === 'tse' ? `LTV ${pctOf(l.ltv)} of ${money(l.collateral_value)}` : '') },
     { t: '', f: (l) => row(h('button', { class: 'pri', onclick: () => run(async () => { await api(`/admin/loans/${l.loan_id}/approve`, { body: {} }); render(); }) }, 'approve'), h('button', { onclick: () => run(async () => { await api(`/admin/loans/${l.loan_id}/reject`, { body: {} }); render(); }) }, 'reject')) }], loans));
 }
 
@@ -229,7 +232,9 @@ async function drillDown(id) {
     await guard('Withdrawals', () => withdrawalsBox(id, d.withdrawals)),
     box('Minecraft & Discord', kv([['Discord id', mono(p.discord_id || 'not linked (prototype login)')], ['2FA app', p.totp_enabled ? 'on' : 'off'],
       ['Minecraft', mc.mc_username || mc.username || 'not linked'], ['Minecraft UUID', mono(mc.mc_uuid || mc.uuid || '')], ['verified', ts(mc.verified)]]),
-      list(d.orgs).length ? h('div', {}, h('p', { class: 'mut' }, 'Businesses'), table([{ t: 'Org', f: (o) => o.name + (o.handle ? ` (@${o.handle})` : '') }, { t: 'Role', f: (o) => o.role || '' },
+      list(d.orgs).length ? h('div', {}, h('p', { class: 'mut' }, 'Businesses'), table([{ t: 'Org', f: (o) => o.name + (o.handle ? ` (@${o.handle})` : '') },
+        { t: 'Company alias', f: (o) => h('span', {}, o.business_name || 'missing ', h('button', { onclick: () => { const n = prompt(`Company alias for ${o.name} (its in-game business name)`, o.business_name || ''); if (n) run(async () => { await api(`/api/orgs/${o.org_id}/business-name`, { method: 'PUT', body: { business_name: n } }); await render(); }, 'Company alias saved.'); } }, o.business_name ? 'change' : 'set')),
+          cls: (o) => (o.business_name ? '' : 'neg') }, { t: 'Role', f: (o) => o.role || '' },
         { t: 'Status', f: (o) => o.status || '' }, { t: 'Added', f: (o) => ts(o.added) }], list(d.orgs))) : null),
     box('Sessions', table([{ t: 'Started', f: (x) => ts(x.created) }, { t: 'Expires', f: (x) => ts(x.expires) }, { t: 'IP', f: (x) => mono(x.ip || x.ip_address || '') },
       { t: 'Device', cls: () => 'mut', f: (x) => x.user_agent || '' }, { t: '2FA', f: (x) => (x.twofa_verified ? 'yes' : '') },
@@ -368,7 +373,28 @@ async function treasurySub() {
     watchedBox(t.watched),
     reconcileBox(t.last_reconcile || t.reconcile),
     await guard('DC status', dcStatusBox),
+    await guard('Exchange link', exchangeBox),
   ];
+}
+
+const pctOf = (v) => (v == null || v === '' ? '' : `${+(Number(v) * 100).toFixed(2)}%`);
+
+// BANK. <-> Exchange: links, calls to the Exchange that failed (4xx: look at them) or keep failing,
+// and TSE-secured loans with the margin state the Exchange reported on the last sync.
+async function exchangeBox() {
+  const x = await api('/admin/exchange');
+  return box('Exchange link',
+    h('h3', {}, 'Secured (TSE) loans'),
+    table([{ t: 'Who', f: (l) => handle(l.customer) }, mcol('Principal', (l) => l.principal), mcol('Owed', (l) => l.outstanding), { t: 'Status', f: (l) => l.status },
+      { t: 'LTV at start', f: (l) => pctOf(l.ltv_at_origination) }, { t: 'Consent', f: (l) => l.consent || '' },
+      { t: 'Margin', cls: (l) => (l.margin?.margin_call ? 'neg' : ''), f: (l) => (l.margin ? [l.margin.margin_ratio != null ? `ratio ${pctOf(l.margin.margin_ratio)}` : '', l.margin.margin_call ? 'MARGIN CALL' : ''].filter(Boolean).join(' · ') || json(l.margin) : '') },
+      { t: 'Synced', f: (l) => (l.synced ? `${ts(l.synced)} (#${l.obligation_seq}, ${money(l.synced_amount)})` : '') }], x.loans),
+    h('h3', {}, 'Calls to the Exchange needing attention'),
+    table([{ t: 'Kind', f: (o) => o.kind }, { t: 'Key', f: (o) => mono(o.key) }, { t: 'Status', f: (o) => o.status, cls: (o) => (o.status === 'failed' ? 'neg' : '') },
+      { t: 'Tries', n: 1, f: (o) => o.attempts }, { t: 'Error', f: (o) => o.error || '' }, { t: 'Next try', f: (o) => (o.status === 'pending' ? ts(o.next_attempt) : '') }], x.outbox),
+    h('h3', {}, 'Links'),
+    table([{ t: 'Who', f: (l) => handle(l.customer) }, { t: 'Account', f: (l) => mono(l.account) }, { t: 'Ref', f: (l) => mono(l.link_ref) }, { t: 'Status', f: (l) => l.status + (l.reason ? ` (${l.reason})` : '') },
+      { t: 'Started on', f: (l) => (l.initiated_by === 'bank' ? 'BANK.' : 'Exchange') }, { t: 'When', f: (l) => ts(l.created) }], x.links));
 }
 
 function watchedBox(w) {
@@ -459,7 +485,8 @@ async function webhookBox() {
 // ------------------------------------------------------------------------------ settings
 async function settingsSub() {
   return Promise.all([guard('Pages', adminPagesBox), guard('Account products', adminProductsBox), guard('Withdrawal methods', adminMethodsBox),
-    guard('Weekly balance note', adminNoteScheduleBox), toolsBox()]);
+    guard('Weekly balance note', adminNoteScheduleBox), guard('Own-account transfers', adminOwnTransfersBox),
+    guard('Exchange', adminExchangeBox), guard('Loan products', adminLoanProductsBox), toolsBox()]);
 }
 
 function toolsBox() {
@@ -496,9 +523,52 @@ async function adminNoteScheduleBox() {
     h('p', { class: 'mut' }, s.enabled ? `Next: ${when(s.next_run)}.` : 'Off.', s.last_run ? ` Last: ${when(s.last_run)}${last ? ' (' + last + ')' : ''}.` : ' Never run.'));
 }
 
+async function adminOwnTransfersBox() {
+  const s = await api('/admin/own-transfers');
+  const on = h('input', { type: 'checkbox', checked: s.enabled });
+  return h('div', { class: 'box' }, h('h2', {}, 'Own-account transfers'),
+    h('p', { class: 'mut' }, 'Lets customers move money between their own personal accounts (checking ↔ savings) from the Accounts page, free of the transfer fee. Off by default. Paying anyone, including yourself by account number, is unaffected. You can always use it.'),
+    h('div', { class: 'row' }, h('label', {}, on, ' On'), h('button', { class: 'pri', onclick: () => run(async () => {
+      const r = await api('/admin/own-transfers', { method: 'PUT', body: { enabled: on.checked } });
+      ctx.cfg.own_transfers = r.enabled; await render(); say('Saved.', true);
+    }) }, 'Save')));
+}
+
+// Exchange feature flags, turned on in this order: linking, deposits, pulls, then secured loans.
+const XFLAGS = [['enabled', 'Linking (and the Exchange tab)'], ['deposits', 'Send to the Exchange'], ['pulls', 'Withdraw from the Exchange'], ['secured_loans', 'TSE-secured loans and consents']];
+async function adminExchangeBox() {
+  const s = await api('/admin/exchange-settings');
+  const checks = XFLAGS.map(([k, l]) => h('label', {}, h('input', { type: 'checkbox', value: k, checked: s[k] }), ' ', l, ' '));
+  return h('div', { class: 'box' }, h('h2', {}, 'Exchange'),
+    h('p', { class: 'mut' }, 'Moving money between BANK. and The Stock Exchange, and loans secured by TSE holdings. Each part is off until ticked here; the Exchange has its own switches too.'),
+    !s.configured ? h('p', { class: 'err' }, 'Not configured on this server (BANK_EXCHANGE_API_URL and BANK_EXCHANGE_SECRET), so nothing reaches the Exchange.') : null,
+    h('div', { class: 'row' }, checks, h('button', { class: 'pri', onclick: () => run(async () => {
+      const body = Object.fromEntries(checks.map((l) => [l.firstChild.value, l.firstChild.checked]));
+      ctx.cfg.exchange = await api('/admin/exchange-settings', { method: 'PUT', body }); await render(); say('Saved.', true);
+    }) }, 'Save')));
+}
+
+// Loan products, including the Secured (TSE) one and its max loan-to-value. Saving asks for a code.
+const LOAN_COLS = [['apr', 'APR %', { rate: true, width: '70px' }], ['min_amount', 'Min', {}], ['max_amount', 'Max', {}], ['min_term', 'Min mo', { width: '60px' }], ['max_term', 'Max mo', { width: '60px' }],
+  ['origination_fee_pct', 'Fee %', { rate: true, width: '60px' }], ['late_fee', 'Late fee', { width: '70px' }], ['min_score', 'Min score', { width: '70px' }], ['auto_approve_score', 'Auto-approve at', { width: '80px' }],
+  ['max_ltv', 'Max LTV %', { rate: true, width: '70px', nullable: true, ph: 'none' }]];
+async function adminLoanProductsBox() {
+  const products = await api('/admin/loan-products');
+  const rows = products.map((p) => ({ ...p, on: h('input', { type: 'checkbox', checked: p.active }), inputs: Object.fromEntries(LOAN_COLS.map(([k, , o]) => [k, numIn(p[k], o)])) }));
+  return h('div', { class: 'box' }, h('h2', {}, 'Loan products'),
+    h('p', { class: 'mut' }, 'Terms for new applications (existing loans keep theirs). Max LTV applies to secured (TSE) products and must stay below 100% minus the Exchange\'s maintenance margin. Secured loans are never auto-approved.'),
+    table([{ t: 'On', f: (p) => p.on }, { t: 'Product', f: (p) => p.name + (p.collateral_kind === 'tse' ? ' (TSE)' : '') }, ...LOAN_COLS.map(([k, t]) => ({ t, f: (p) => (k === 'max_ltv' && p.collateral_kind !== 'tse' ? '' : p.inputs[k]) })),
+      { t: '', f: (p) => h('button', { class: 'pri', onclick: () => run(async () => {
+        const body = { active: p.on.checked, ...Object.fromEntries(LOAN_COLS.filter(([k]) => k !== 'max_ltv' || p.collateral_kind === 'tse').map(([k, , o]) => [k, numOut(p.inputs[k], o)])) };
+        for (const k of ['min_term', 'max_term', 'min_score', 'auto_approve_score']) body[k] = Number(body[k]);
+        await api(`/admin/loan-products/${p.product_id}`, { method: 'PUT', body });
+        await render(); say(`Saved ${p.name}.`, true);
+      }) }, 'Save') }], rows));
+}
+
 async function adminPagesBox() {
   const p = await api('/admin/pages');
-  const names = { cards: 'Cards', loans: 'Loans', business: 'Business', withdraw: 'Withdraw' };
+  const names = { cards: 'Cards', loans: 'Loans', business: 'Business', withdraw: 'Withdraw', support: 'Support', exchange: 'Exchange' };
   const checks = p.pages.map((k) => h('label', {}, h('input', { type: 'checkbox', value: k, checked: !p.disabled.includes(k) }), ' ', names[k] || k, ' '));
   return h('div', { class: 'box' }, h('h2', {}, 'Pages'),
     h('p', { class: 'mut' }, 'Unticked pages are hidden from customers and their API is switched off. Accounts, Security and Admin are always on. You still see every page.'),
