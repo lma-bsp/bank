@@ -39,11 +39,35 @@ def test_parse_fixture_and_title_variants():
     assert d["entity_name"] == "WillowLoans" and d["ingame_firm"] == "WillowLoans"
     assert d["firm_type"] == "Corporation" and d["designee"] == "Daiseeyy"
     assert d["economy_link"] == "https://economy.democracycraft.net/firms/WillowLoans"
+    assert d["owner"] is None and d["licence"] is None
     page = '<h1 class="p-title-value"><span class="label">Ongoing</span> Theory, Talion and Partners (DOC-CO-0132)</h1>'
     d = docket.parse(page)
     assert d["docket_no"] == "DOC-CO-0132" and d["status"] == "Ongoing"
     assert d["entity_name"] == "Theory, Talion and Partners" and d["firm_type"] is None
     assert docket.parse("<html></html>")["entity_name"] is None
+
+
+def fx(name):
+    return docket.parse((Path(__file__).parent / "fixtures" / name).read_text())
+
+
+def test_parse_other_post_formats():
+    # the DOC-register format: other labels, a register number, a reviewer's note on the designee
+    d = fx("docket_doc_register.html")
+    assert d["entity_name"] == "Theory, Talion and Partners" and d["docket_no"] == "DOC-CO-0132"
+    assert d["ingame_firm"] == "TTP" and d["owner"] == "CreeperTD"  # "In-game company owner" apart
+    assert d["designee"] == "0nly4creeper"  # "(accepted)" dropped
+    assert d["firm_type"] == "Limited Liability Partnership (LLP)"  # "llp" expanded
+    assert d["purpose"].startswith("The practice of law")
+    # the legacy format: "Label:" lines, no type, no designee
+    d = fx("docket_legacy.html")
+    assert d["entity_name"] == "Bastion" and d["ingame_firm"] == "Bastion"
+    assert d["firm_type"] is None and d["designee"] is None and d["status"] == "Ongoing"
+    # a licensed firm: the licence banner, and "(DID NOT ANSWER QUESTION)"-style fillers
+    d = fx("docket_llc_licensed.html")
+    assert d["ingame_firm"] == "TCU" and d["licence"] == "Class B: Credit Union"
+    assert d["firm_type"] == "Limited Liability Company (LLC)"
+    assert d["economy_link"].endswith("/firms/TCU")
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,7 @@ import { h, $, fmt, when, api, say, run, setMsgEl, table, twofaError, codeBox } 
 import { windows, belt, spark } from './console.js';
 import { adminView } from './admin.js';
 import { supportView } from './tickets.js';
+import { invoicesBoxes } from './invoices.js';
 
 const root = $('#root');
 let me = null, cfg = {}, accts = [], sel = null, tab = 'accounts', msg;
@@ -350,6 +351,8 @@ async function businessView() {
     h('div', { class: 'box' }, h('h2', {}, 'Team'), table([{ t: 'Handle', f: (m) => '@' + m.handle }, { t: 'Name', f: (m) => m.display_name }, { t: 'Role', f: (m) => m.role },
       { t: '', f: (m) => can('manage') && m.role !== 'owner' ? h('button', { class: 'danger', onclick: () => run(async () => { await api(`/api/orgs/${org.org_id}/members/${m.handle}`, { method: 'DELETE' }); render(); }) }, 'remove') : '' }], members),
       can('manage') ? h('div', { class: 'row' }, mh, mr, h('button', { onclick: () => run(async () => { await api(`/api/orgs/${org.org_id}/members`, { body: { handle: mh.value, role: mr.value } }); render(); }) }, 'Add / change')) : null),
+    // Invoicing is admin-only for now (every /admin/invoices route enforces it too).
+    ...(me.role === 'admin' ? await invoicesBoxes({ render, org }) : []),
     can('pay') ? h('div', { class: 'box' }, h('h2', {}, 'Payroll'), h('div', { class: 'mut' }, 'One line per person: destination then amount, then an optional memo.'), pay,
       h('div', { class: 'row' }, plabel, h('button', { class: 'pri', onclick: () => run(async () => {
         const lines = pay.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [to, amount, ...m] = l.split(/\s+/); return { to, amount, memo: m.join(' ') || null }; });
