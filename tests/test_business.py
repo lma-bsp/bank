@@ -90,14 +90,22 @@ async def test_maker_checker_approval(new_client, fund):
     assert (await acct.post("/api/transfers", json={**body, "amount": "10"})).status_code == 200
 
 
-async def test_invoice_flow(new_client, fund):
+async def test_invoice_flow(new_client, fund, admin):
     owner, customer = await new_client("owner"), await new_client("cust")
     org_id, op, _ = await make_org(owner)
     await fund(customer, 300)
+    # invoicing is admin-only for now: a business owner cannot issue one
     r = await owner.post(
         f"/api/orgs/{org_id}/invoices", json={"amount": "120", "description": "Widgets"}
     )
-    assert r.status_code == 200
+    assert r.status_code == 403
+    await owner.post(
+        f"/api/orgs/{org_id}/members", json={"handle": admin.me["handle"], "role": "admin"}
+    )
+    r = await admin.post(
+        f"/api/orgs/{org_id}/invoices", json={"amount": "120", "description": "Widgets"}
+    )
+    assert r.status_code == 200, r.text
     link = r.json()["link"]
     token = link.rsplit("/", 1)[1]
     assert (await customer.get(f"/api/invoices/{token}")).json()["status"] == "open"

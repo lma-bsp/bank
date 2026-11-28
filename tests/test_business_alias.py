@@ -120,8 +120,6 @@ async def test_business_without_alias_cannot_move_money(new_client, fund, engine
     assert refused(await owner.post("/api/transfers", json=to_owner))
     wd = {"account_id": op, "rail": "mock", "destination": "me", "amount": "5"}
     assert refused(await owner.post("/api/withdrawals", json=wd))
-    inv = {"amount": "10", "description": "x"}
-    assert refused(await owner.post(f"/api/orgs/{org_id}/invoices", json=inv))
     assert refused(await owner.post(f"/api/orgs/{org_id}/accounts", json={"nickname": "n"}))
     assert batch.status_code == 200, batch.text
     assert refused(await owner.post(f"/api/payroll/{batch.json()['batch_id']}/submit"))

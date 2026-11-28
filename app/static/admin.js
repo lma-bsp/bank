@@ -3,6 +3,7 @@
 // a Discord code and replays. Everything from the server goes in via h() (textContent).
 import { h, fmt, when, api, say, run, table, qs, pager, csvLink, unlockView } from './lib.js';
 import { ticketsSub } from './tickets.js';
+import { invoicesSub } from './invoices.js';
 
 // ------------------------------------------------------------------------------ state
 // Module-level, so it survives render() (which rebuilds the whole page).
@@ -18,7 +19,7 @@ const st = {
 };
 
 const SUBS = [['overview', 'Overview'], ['accounts', 'Accounts'], ['customers', 'Customers'], ['ledger', 'Ledger'],
-  ['tickets', 'Tickets'], ['treasury', 'Treasury'], ['logs', 'Logs'], ['settings', 'Settings']];
+  ['tickets', 'Tickets'], ['invoices', 'Invoices'], ['treasury', 'Treasury'], ['logs', 'Logs'], ['settings', 'Settings']];
 
 const render = () => ctx.render();
 const go = (k, then) => { sub = k; if (then) then(); render(); };
@@ -26,7 +27,7 @@ const go = (k, then) => { sub = k; if (then) then(); render(); };
 export async function adminView(c) {
   ctx = c;
   const view = { overview: overviewSub, accounts: accountsSub, customers: customersSub, ledger: ledgerSub,
-    tickets: () => ticketsSub({ render, me: ctx.me, openCustomer, filterRow, opts }), treasury: treasurySub, logs: logsSub, settings: settingsSub }[sub] || overviewSub;
+    tickets: () => ticketsSub({ render, me: ctx.me, openCustomer, filterRow, opts }), invoices: () => invoicesSub({ render }), treasury: treasurySub, logs: logsSub, settings: settingsSub }[sub] || overviewSub;
   let boxes;
   try { boxes = await view(); } catch (e) { boxes = [box('Admin', h('p', { class: 'err' }, e.message), row(h('button', { onclick: render }, 'Try again')))]; }
   return h('div', {},

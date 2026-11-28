@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.services import accounts as accts
+from app.services import invoicing
 from app.services.audit import audit
 
 
@@ -413,11 +414,7 @@ async def create_invoice(
 ) -> dict:
     await require_org_perm(conn, org_id, customer.customer_id, "pay")
     await require_alias(conn, org_id)
-    await conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:o))"), {"o": f"inv:{org_id}"})
-    n = (
-        await conn.execute(text("SELECT count(*) FROM invoices WHERE org_id=:o"), {"o": org_id})
-    ).scalar_one()
-    number = f"INV-{n + 1:04d}"
+    number = await invoicing.next_number(conn, org_id)
     bill_acct = None
     if bill_to:
         bill_acct = await accts.resolve_destination(conn, bill_to)

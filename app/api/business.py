@@ -3,14 +3,16 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.auth import Customer, current_customer, get_conn, require_page
+from app.auth import Customer, current_customer, get_conn, require_admin, require_page
 from app.config import settings
 from app.services import accounts as accts
 from app.services import business as biz
+from app.services import invoicing
 from app.services.audit import audit
 
 router = APIRouter(prefix="/api", tags=["business"])
@@ -275,7 +277,7 @@ class InvoiceIn(BaseModel):
 async def create_invoice(
     org_id: UUID,
     body: InvoiceIn,
-    customer: Customer = Depends(current_customer),
+    customer: Customer = Depends(require_admin),  # invoicing is admin-only for now
     conn: AsyncConnection = Depends(get_conn),
 ) -> dict:
     return await biz.create_invoice(
@@ -292,7 +294,7 @@ async def create_invoice(
 @router.get("/orgs/{org_id}/invoices", dependencies=_page)
 async def list_invoices(
     org_id: UUID,
-    customer: Customer = Depends(current_customer),
+    customer: Customer = Depends(require_admin),
     conn: AsyncConnection = Depends(get_conn),
 ) -> list[dict]:
     await biz.require_org_perm(conn, org_id, customer.customer_id, "view")
@@ -320,25 +322,17 @@ async def list_invoices(
 
 @router.get("/invoices/{token}")
 async def view_invoice(token: str, conn: AsyncConnection = Depends(get_conn)) -> dict:
-    row = (
-        await conn.execute(
-            text(
-                "SELECT i.number, i.amount, i.status, i.description, i.due_date, o.name "
-                "FROM invoices i JOIN orgs o USING (org_id) WHERE i.token=:t"
-            ),
-            {"t": token},
-        )
-    ).first()
-    if row is None:
-        raise HTTPException(404, "invoice not found")
-    return {
-        "number": row[0],
-        "amount": str(row[1]),
-        "status": row[2],
-        "description": row[3],
-        "due": str(row[4]) if row[4] else None,
-        "from": row[5],
-    }
+    return await invoicing.by_token(conn, token)
+
+
+@router.get("/invoices/{token}/logo")
+async def invoice_logo(token: str, conn: AsyncConnection = Depends(get_conn)) -> Response:
+    data, ctype = await invoicing.logo_by_token(conn, token)
+    return Response(
+        data,
+        media_type=ctype,
+        headers={"x-content-type-options": "nosniff", "cache-control": "private, max-age=300"},
+    )
 
 
 class PayInvoice(BaseModel):

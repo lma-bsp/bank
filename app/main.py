@@ -10,6 +10,7 @@ from app import auth, ratelimit
 from app.api import (
     accounts,
     admin,
+    admin_invoices,
     admin_treasury,
     admin_views,
     auth_routes,
@@ -104,6 +105,7 @@ for r in (
     support.router,
     admin_views.router,
     admin_treasury.router,
+    admin_invoices.router,
     admin.router,
 ):
     app.include_router(r)

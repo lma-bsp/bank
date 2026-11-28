@@ -18,7 +18,6 @@ async def test_every_get_endpoint_returns_ok(new_client, admin, fund):
         "/api/transfers",
         json={"from_account": op, "to": "@" + member.me["handle"], "amount": "200"},
     )  # -> approval
-    await owner.post(f"/api/orgs/{org_id}/invoices", json={"amount": "10", "description": "x"})
     await owner.post("/api/cards", json={"account_id": owner.checking})
     await owner.post("/api/keys", json={"org_id": org_id, "scopes": ["account:read"]})
     await owner.post("/api/payees", json={"to": "@" + member.me["handle"], "label": "m"})
@@ -48,7 +47,6 @@ async def test_every_get_endpoint_returns_ok(new_client, admin, fund):
         "/api/orgs",
         f"/api/orgs/{org_id}/members",
         f"/api/orgs/{org_id}/approvals",
-        f"/api/orgs/{org_id}/invoices",
         "/api/keys",
         "/api/cards",
         "/api/loans",
@@ -66,7 +64,6 @@ async def test_every_get_endpoint_returns_ok(new_client, admin, fund):
     for path in (
         f"/api/orgs/{org_id}/members",
         f"/api/orgs/{org_id}/approvals",
-        f"/api/orgs/{org_id}/invoices",
     ):
         assert (await member.get(path)).status_code == 200, path
     for path in (

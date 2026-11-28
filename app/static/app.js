@@ -1,4 +1,4 @@
-import { h, $, fmt, when, api, say, run, setMsgEl, table, twofaError } from './lib.js';
+import { h, $, fmt, when, api, say, run, setMsgEl, table, twofaError, codeBox } from './lib.js';
 import { windows, belt, spark } from './console.js';
 import { adminView } from './admin.js';
 import { supportView } from './tickets.js';
@@ -84,49 +84,24 @@ function gate(box) {
     h('div', { class: 'foot' }, '··· Dollars are an in-game currency. Not a real bank. ···'), h('div', { class: 'themefoot' }, bankTheme.button())), belt());
 }
 
-// Second step of Discord login, as on the Exchange: 6-digit code from the bot's DM, auto-submit,
-// countdown, resend with a 30 s cooldown.
+// Second step of Discord login, in the same code box every other 2FA code uses (lib.js codeBox).
 function twoFactorView(challengeId, expiresIn) {
-  let expiresAt = Date.now() + expiresIn * 1000, resendAt = Date.now() + 30_000, busy = false;
-  const code = h('input', { class: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, placeholder: '000000', 'aria-label': '6-digit login code' });
-  const err = h('div', { class: 'err', role: 'status' });
-  const left = h('span', { class: 'timer' });
-  const resend = h('button', {}, 'Resend code');
-  const tick = () => {
-    if (!left.isConnected) return clearInterval(timer);
-    const ms = Math.max(0, expiresAt - Date.now()), s = Math.floor(ms / 1000);
-    left.textContent = ms ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Code expired.';
-    const wait = Math.ceil((resendAt - Date.now()) / 1000);
-    resend.disabled = wait > 0; resend.textContent = wait > 0 ? `Resend code (${wait}s)` : 'Resend code';
-  };
-  const timer = setInterval(tick, 500);
-  const submit = async () => {
-    if (busy || code.value.length !== 6) return;
-    busy = true; err.textContent = '';
-    try {
-      await api('/auth/2fa/verify', { body: { challenge_id: challengeId, code: code.value } });
+  const box = codeBox({
+    title: 'Check your Discord DMs',
+    text: 'The TSE bot sent you a 6-digit login code.',
+    expiresIn,
+    verify: async (code) => {
+      await api('/auth/2fa/verify', { body: { challenge_id: challengeId, code } });
       me = await api('/auth/me'); render();
-    } catch (e) { err.className = 'err'; err.textContent = twofaError(e.message); code.value = ''; code.focus(); }
-    busy = false;
-  };
-  code.addEventListener('input', () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); if (code.value.length === 6) submit(); });
-  resend.addEventListener('click', async () => {
-    err.textContent = '';
-    try {
+    },
+    resend: async () => {
       const r = await api('/auth/2fa/resend', { body: { challenge_id: challengeId } });
-      challengeId = r.challenge_id; expiresAt = Date.now() + r.expires_in * 1000; resendAt = Date.now() + 30_000;
-      err.className = 'good'; err.textContent = 'A new code was sent.';
-    } catch (e) { err.className = 'err'; err.textContent = twofaError(e.message); }
-    tick();
+      challengeId = r.challenge_id; return r.expires_in;
+    },
+    foot: h('p', { class: 'mut', style: 'margin:8px 0 0' }, 'No DM? ', h('a', { href: '/auth/discord/login' }, 'Start over'), '.'),
   });
-  gate(h('div', { class: 'box' },
-    h('h2', {}, 'Check your Discord DMs'),
-    h('p', {}, 'The TSE bot sent you a 6-digit login code.'),
-    h('div', { class: 'row' }, code),
-    h('div', { class: 'row' }, h('button', { class: 'pri', onclick: submit }, 'Verify')),
-    h('div', { class: 'row', style: 'justify-content:space-between' }, left, resend), err,
-    h('p', { class: 'mut', style: 'margin:8px 0 0' }, 'No DM? ', h('a', { href: '/auth/discord/login' }, 'Start over'), '.')));
-  tick(); code.focus();
+  gate(box);
+  box.focusCode();
 }
 
 const acctLabel = (a) => `${a.org_name ? a.org_name + ' · ' : ''}${a.nickname || a.kind} ····${a.number.slice(-4)}`;
@@ -253,7 +228,7 @@ async function cardsView() {
 
 // ------------------------------------------------------------------------------ loans
 async function loansView() {
-  const [products, loans, score] = await Promise.all([api('/api/loans/products'), api('/api/loans'), api('/api/loans/score')]);
+  const [products, loans] = await Promise.all([api('/api/loans/products'), api('/api/loans')]);
   const prod = h('select', {}, products.map((p) => h('option', { value: p.product_id }, `${p.name} · ${(p.apr * 100).toFixed(1)}% APR · ${fmt(p.min_amount)}–${fmt(p.max_amount)} · ${p.min_term}–${p.max_term} mo · fee ${(p.origination_fee_pct * 100).toFixed(1)}%` + (p.collateral_kind === 'tse' ? ` · secured by TSE holdings, max LTV ${pct(p.max_ltv)}` : ''))));
   const amt = h('input', { type: 'number', placeholder: 'amount', step: '0.01' }), term = h('input', { type: 'number', placeholder: 'months', style: 'width:90px' });
   const dep = acctSelect('dep', (a) => !a.org_name), rep = acctSelect('rep', (a) => !a.org_name);
@@ -294,7 +269,6 @@ async function loansView() {
   const calls = loans.filter((l) => l.margin && (l.margin.margin_call || l.margin.call));
   return h('div', {},
     calls.map((l) => h('div', { class: 'box' }, h('p', { class: 'err' }, `Margin call on the Exchange account that secures your ${l.product} loan. Add cash or holdings on the Exchange, or repay the loan, before the deadline there; otherwise the Exchange may sell your holdings to repay it.`))),
-    h('div', { class: 'box' }, h('h2', {}, 'Credit score'), h('span', { class: 'num' }, score.score), h('span', { class: 'mut' }, ' (300–850, from account history and repayments)')),
     h('div', { class: 'box' }, h('h2', {}, 'Apply'), h('div', { class: 'row' }, prod), h('div', { class: 'row' }, amt, term),
       h('div', { class: 'row' }, 'Proceeds to', dep, 'Repay from', rep), secured,
       h('div', { class: 'row' }, h('button', { class: 'pri', onclick: () => run(async () => {
@@ -346,13 +320,12 @@ async function businessView() {
         : h('p', { class: 'mut' }, "Ask an owner or admin of this business to set the company's alias. Until then, money cannot leave its accounts.")),
     out);
 
-  const [members, approvals, invoices] = await Promise.all([api(`/api/orgs/${org.org_id}/members`), api(`/api/orgs/${org.org_id}/approvals`), api(`/api/orgs/${org.org_id}/invoices`)]);
+  const [members, approvals] = await Promise.all([api(`/api/orgs/${org.org_id}/members`), api(`/api/orgs/${org.org_id}/approvals`)]);
   const keys = can('manage') ? await api('/api/keys') : [];
   const orgAccts = accts.filter((a) => a.owner_id === org.org_id);
 
   const mh = h('input', { placeholder: '@handle' }), mr = h('select', {}, ['accountant', 'viewer', 'admin'].map((r) => h('option', {}, r)));
   const thr = h('input', { type: 'number', placeholder: 'approval threshold', value: org.approval_threshold || '' });
-  const ia = h('input', { type: 'number', placeholder: 'amount', step: '0.01' }), idn = h('input', { placeholder: 'description' }), ito = h('input', { placeholder: 'bill to (optional)' });
   const pay = h('textarea', { rows: 4, placeholder: '@handle 250\n@other 300 bonus', style: 'width:100%' }), plabel = h('input', { placeholder: 'batch label' });
   const kscopes = ['merchant:checkout', 'payments:write', 'account:read', 'invoices:write'];
   const kchecks = kscopes.map((s) => h('label', {}, h('input', { type: 'checkbox', value: s, checked: s.startsWith('merchant') || s === 'payments:write' }), ' ', s, ' '));
@@ -377,9 +350,6 @@ async function businessView() {
     h('div', { class: 'box' }, h('h2', {}, 'Team'), table([{ t: 'Handle', f: (m) => '@' + m.handle }, { t: 'Name', f: (m) => m.display_name }, { t: 'Role', f: (m) => m.role },
       { t: '', f: (m) => can('manage') && m.role !== 'owner' ? h('button', { class: 'danger', onclick: () => run(async () => { await api(`/api/orgs/${org.org_id}/members/${m.handle}`, { method: 'DELETE' }); render(); }) }, 'remove') : '' }], members),
       can('manage') ? h('div', { class: 'row' }, mh, mr, h('button', { onclick: () => run(async () => { await api(`/api/orgs/${org.org_id}/members`, { body: { handle: mh.value, role: mr.value } }); render(); }) }, 'Add / change')) : null),
-    h('div', { class: 'box' }, h('h2', {}, 'Invoices'), table([{ t: '#', f: (i) => i.number }, { t: 'For', f: (i) => i.description || '' }, { t: 'Amount', n: 1, f: (i) => fmt(i.amount) }, { t: 'Status', f: (i) => i.status },
-      { t: 'Link', f: (i) => h('a', { href: i.link, target: '_blank' }, 'open') }], invoices),
-      can('pay') ? h('div', { class: 'row' }, ia, idn, ito, h('button', { onclick: () => run(async () => { await api(`/api/orgs/${org.org_id}/invoices`, { body: { amount: ia.value, description: idn.value, bill_to: ito.value || null } }); render(); }) }, 'Create invoice')) : null),
     can('pay') ? h('div', { class: 'box' }, h('h2', {}, 'Payroll'), h('div', { class: 'mut' }, 'One line per person: destination then amount, then an optional memo.'), pay,
       h('div', { class: 'row' }, plabel, h('button', { class: 'pri', onclick: () => run(async () => {
         const lines = pay.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [to, amount, ...m] = l.split(/\s+/); return { to, amount, memo: m.join(' ') || null }; });

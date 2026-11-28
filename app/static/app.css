@@ -72,6 +72,8 @@ ol.steps{margin:0 0 10px;padding-left:22px} ol.steps li{margin:4px 0}
 .gate .box{box-shadow:6px 6px 0 var(--ink)}
 .gate p{margin:0 0 10px}
 .code{font:44px/1 var(--digits);letter-spacing:.3em;text-align:center;width:100%;padding:8px 0 6px .3em}
+.modal{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.55)}
+.modal>.box{width:min(420px,100%);max-height:calc(100vh - 32px);overflow:auto;margin:0}
 .gate .row>button.pri{flex:1}
 .timer{font:20px/1 var(--digits);color:var(--mut)}
 .gate.wide{max-width:760px}
